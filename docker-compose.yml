@@ -1,0 +1,113 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: siakadcore-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-siakadcore}
+      POSTGRES_USER: ${POSTGRES_USER:-siakad_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-siakad_admin_secret}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-siakad_admin} -d ${POSTGRES_DB:-siakadcore}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: siakadcore-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bootstrap:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: siakadcore-bootstrap
+    environment:
+      DATABASE_ADMIN_URL: postgres://${POSTGRES_USER:-siakad_admin}:${POSTGRES_PASSWORD:-siakad_admin_secret}@postgres:5432/${POSTGRES_DB:-siakadcore}?sslmode=disable
+      TENANT_KEY_ENCRYPTION_SECRET: ${TENANT_KEY_ENCRYPTION_SECRET:-0123456789abcdef0123456789abcdef}
+    command: ["sh", "-c", "migrate up && seed"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: siakadcore-api
+    command: ["api"]
+    environment:
+      API_PORT: 8080
+      APP_ENV: ${APP_ENV:-development}
+      ENABLE_DEMO_MODE: ${ENABLE_DEMO_MODE:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      DATABASE_URL: postgres://${DB_APP_USER:-siakad_app_user}:${DB_APP_PASSWORD:-siakad_app_secret}@postgres:5432/${POSTGRES_DB:-siakadcore}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      JWT_SECRET: ${JWT_SECRET:-siakadcore-dev-jwt-secret-change-in-production-32bytes}
+      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
+      JWT_REFRESH_TTL_HOURS: ${JWT_REFRESH_TTL_HOURS:-168}
+      TENANT_KEY_ENCRYPTION_SECRET: ${TENANT_KEY_ENCRYPTION_SECRET:-0123456789abcdef0123456789abcdef}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: siakadcore-worker
+    command: ["worker"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgres://${DB_APP_USER:-siakad_app_user}:${DB_APP_PASSWORD:-siakad_app_secret}@postgres:5432/${POSTGRES_DB:-siakadcore}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      TENANT_KEY_ENCRYPTION_SECRET: ${TENANT_KEY_ENCRYPTION_SECRET:-0123456789abcdef0123456789abcdef}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+    container_name: siakadcore-frontend
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

@@ -1,0 +1,135 @@
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/logger"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+
+	"github.com/siakadcore/backend/internal/modules/identity"
+	"github.com/siakadcore/backend/internal/modules/tenant"
+	"github.com/siakadcore/backend/internal/platform/auth"
+	"github.com/siakadcore/backend/internal/platform/config"
+	"github.com/siakadcore/backend/internal/platform/db"
+	"github.com/siakadcore/backend/internal/platform/middleware"
+	platformredis "github.com/siakadcore/backend/internal/platform/redis"
+)
+
+func main() {
+	cfg := config.Load()
+	if err := cfg.ValidateAPI(); err != nil {
+		log.Fatalf("invalid configuration: %v", err)
+	}
+
+	ctx := context.Background()
+
+	pool, err := db.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("failed to connect to postgres: %v", err)
+	}
+	defer pool.Close()
+
+	roleName, err := db.VerifyNonSuperuser(ctx, pool)
+	if err != nil {
+		log.Fatalf("RLS safety check failed: %v", err)
+	}
+	log.Printf("connected to postgres as non-superuser role %q (RLS enforced)", roleName)
+
+	redisClient, err := platformredis.NewClient(ctx, cfg.RedisAddr)
+	if err != nil {
+		log.Fatalf("failed to connect to redis: %v", err)
+	}
+	defer func() { _ = redisClient.Close() }()
+	log.Printf("connected to redis at %s", cfg.RedisAddr)
+
+	jwtMgr := auth.NewJWTManager(cfg.JWTSecret, cfg.JWTAccessTTL, cfg.JWTRefreshTTL)
+
+	tenantRepo := tenant.NewRepository(pool)
+	tenantHandler := tenant.NewHandler(tenantRepo)
+
+	identityRepo := identity.NewRepository(pool)
+	identityHandler := identity.NewHandler(identityRepo, tenantRepo, jwtMgr, cfg.EnableDemoMode)
+
+	app := fiber.New(fiber.Config{
+		AppName:      "SiakadCore API",
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+	})
+
+	app.Use(recover.New())
+	app.Use(logger.New())
+	app.Use(cors.New(cors.Config{
+		AllowOrigins:     cfg.CORSOrigins,
+		AllowMethods:     "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+		AllowHeaders:     "Origin,Content-Type,Accept,Authorization,X-Tenant-Code",
+		AllowCredentials: true,
+	}))
+
+	app.Get("/health", func(c *fiber.Ctx) error {
+		hCtx, cancel := context.WithTimeout(c.UserContext(), 2*time.Second)
+		defer cancel()
+
+		dbStatus := "ok"
+		if err := pool.Ping(hCtx); err != nil {
+			dbStatus = "error"
+		}
+		redisStatus := "ok"
+		if err := redisClient.Ping(hCtx).Err(); err != nil {
+			redisStatus = "error"
+		}
+		statusCode := fiber.StatusOK
+		overall := "ok"
+		if dbStatus != "ok" || redisStatus != "ok" {
+			statusCode = fiber.StatusServiceUnavailable
+			overall = "degraded"
+		}
+
+		return c.Status(statusCode).JSON(fiber.Map{
+			"status": overall,
+			"service": "siakadcore-api",
+			"dependencies": fiber.Map{
+				"postgres": dbStatus,
+				"redis":    redisStatus,
+			},
+			"db_role":   roleName,
+			"demo_mode": cfg.EnableDemoMode,
+		})
+	})
+
+	v1 := app.Group("/api/v1")
+
+	authGroup := v1.Group("/auth")
+	authGroup.Post("/login", identityHandler.Login)
+	authGroup.Post("/refresh", identityHandler.Refresh)
+	authGroup.Get("/demo-accounts", identityHandler.ListDemoAccounts)
+	authGroup.Post("/demo-switch", identityHandler.DemoSwitch)
+	authGroup.Get("/me", middleware.RequireAuth(jwtMgr), identityHandler.Me)
+
+	protected := v1.Group("", middleware.RequireAuth(jwtMgr))
+	protected.Get("/tenants/current", tenantHandler.GetCurrent)
+	protected.Get("/users", identityHandler.ListUsers)
+
+	addr := ":" + cfg.APIPort
+	go func() {
+		log.Printf("SiakadCore API listening on %s", addr)
+		if err := app.Listen(addr); err != nil {
+			log.Printf("server stopped: %v", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	log.Println("shutting down API server...")
+	if err := app.ShutdownWithTimeout(10 * time.Second); err != nil {
+		log.Printf("graceful shutdown error: %v", err)
+	}
+}
