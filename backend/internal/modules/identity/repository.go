@@ -90,12 +90,18 @@ func (r *Repository) FindFirstByRole(ctx context.Context, tenantID uuid.UUID, ro
 
 // ListAll intentionally omits WHERE tenant_id; isolation is enforced exclusively
 // by PostgreSQL Row-Level Security via db.WithTenantTx.
-func (r *Repository) ListAll(ctx context.Context, tenantID uuid.UUID) ([]User, error) {
+// Results are capped at 50 rows so seeding 500+ loadtest users does not bloat the dashboard.
+func (r *Repository) ListAll(ctx context.Context, tenantID uuid.UUID) ([]User, int, error) {
 	var users []User
+	var total int
 	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&total); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT id, tenant_id, email, full_name, role, program_study_id, advisor_id, created_at
 			FROM users
+			WHERE email NOT LIKE 'loadtest-%'
 			ORDER BY
 				CASE role
 					WHEN 'super_admin' THEN 0
@@ -106,6 +112,7 @@ func (r *Repository) ListAll(ctx context.Context, tenantID uuid.UUID) ([]User, e
 					ELSE 5
 				END,
 				email ASC
+			LIMIT 50
 		`)
 		if err != nil {
 			return err
@@ -125,10 +132,10 @@ func (r *Repository) ListAll(ctx context.Context, tenantID uuid.UUID) ([]User, e
 		return rows.Err()
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if users == nil {
 		users = []User{}
 	}
-	return users, nil
+	return users, total, nil
 }

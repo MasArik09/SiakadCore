@@ -7,13 +7,22 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/siakadcore/backend/internal/modules/enrollment"
 	"github.com/siakadcore/backend/internal/platform/auth"
 	"github.com/siakadcore/backend/internal/platform/config"
 	"github.com/siakadcore/backend/internal/platform/crypto"
 	"github.com/siakadcore/backend/internal/platform/db"
+	platformredis "github.com/siakadcore/backend/internal/platform/redis"
 )
 
 const defaultDemoPassword = "Password123!"
+
+var (
+	ProdiIF = uuid.MustParse("11111111-1111-4111-8111-111111111101")
+	ProdiSI = uuid.MustParse("22222222-2222-4222-8222-222222222201")
+	TermA   = uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa2026")
+	TermB   = uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb2026")
+)
 
 type seedUser struct {
 	Email          string
@@ -23,10 +32,38 @@ type seedUser struct {
 	AdvisorEmail   string
 }
 
+type seedCourse struct {
+	Code    string
+	Name    string
+	Credits int
+}
+
+type seedPrereq struct {
+	CourseCode string
+	PrereqCode string
+	MinGP      float64
+}
+
+type seedClass struct {
+	CourseCode  string
+	SectionCode string
+	DayOfWeek   int16
+	StartTime   string
+	EndTime     string
+	Quota       int
+}
+
 type seedCampus struct {
-	Code  string
-	Name  string
-	Users []seedUser
+	Code           string
+	Name           string
+	ProgramStudyID uuid.UUID
+	CurriculumName string
+	TermID         uuid.UUID
+	Users          []seedUser
+	Courses        []seedCourse
+	Prerequisites  []seedPrereq
+	Classes        []seedClass
+	Completed      map[string]float64 // course_code -> grade_point for demo mahasiswa
 }
 
 func main() {
@@ -39,73 +76,88 @@ func main() {
 	}
 	defer pool.Close()
 
+	var gatekeeper *enrollment.QuotaGatekeeper
+	if cfg.RedisAddr != "" {
+		if rc, rErr := platformredis.NewClient(ctx, cfg.RedisAddr); rErr == nil {
+			defer func() { _ = rc.Close() }()
+			gatekeeper = enrollment.NewQuotaGatekeeper(rc)
+		} else {
+			log.Printf("warn: redis unavailable during seed (%v); skipping redis quota sync", rErr)
+		}
+	}
+
 	passwordHash, err := auth.HashPassword(defaultDemoPassword)
 	if err != nil {
 		log.Fatalf("hash demo password: %v", err)
 	}
 
-	prodiIF := uuid.MustParse("11111111-1111-4111-8111-111111111101")
-	prodiSI := uuid.MustParse("22222222-2222-4222-8222-222222222201")
-
 	campuses := []seedCampus{
 		{
-			Code: "kampus-a",
-			Name: "Universitas Nusantara (Kampus A)",
+			Code:           "kampus-a",
+			Name:           "Universitas Nusantara (Kampus A)",
+			ProgramStudyID: ProdiIF,
+			CurriculumName: "Kurikulum 2026 — Teknik Informatika",
+			TermID:         TermA,
 			Users: []seedUser{
-				{
-					Email:    "admin@kampus-a.ac.id",
-					FullName: "Raka Pratama",
-					Role:     "admin_kampus",
-				},
-				{
-					Email:          "prodi.if@kampus-a.ac.id",
-					FullName:       "Dr. Nabila Kusuma",
-					Role:           "admin_prodi",
-					ProgramStudyID: &prodiIF,
-				},
-				{
-					Email:          "dosen.wali@kampus-a.ac.id",
-					FullName:       "Prof. Hendra Wijaya",
-					Role:           "dosen",
-					ProgramStudyID: &prodiIF,
-				},
-				{
-					Email:          "mahasiswa@kampus-a.ac.id",
-					FullName:       "Alya Putri Santoso",
-					Role:           "mahasiswa",
-					ProgramStudyID: &prodiIF,
-					AdvisorEmail:   "dosen.wali@kampus-a.ac.id",
-				},
+				{Email: "admin@kampus-a.ac.id", FullName: "Raka Pratama", Role: "admin_kampus"},
+				{Email: "prodi.if@kampus-a.ac.id", FullName: "Dr. Nabila Kusuma", Role: "admin_prodi", ProgramStudyID: &ProdiIF},
+				{Email: "dosen.wali@kampus-a.ac.id", FullName: "Prof. Hendra Wijaya", Role: "dosen", ProgramStudyID: &ProdiIF},
+				{Email: "mahasiswa@kampus-a.ac.id", FullName: "Alya Putri Santoso", Role: "mahasiswa", ProgramStudyID: &ProdiIF, AdvisorEmail: "dosen.wali@kampus-a.ac.id"},
+			},
+			Courses: []seedCourse{
+				{Code: "IF101", Name: "Algoritma & Pemrograman", Credits: 3},
+				{Code: "IF201", Name: "Struktur Data", Credits: 3},
+				{Code: "IF202", Name: "Basis Data", Credits: 3},
+				{Code: "IF203", Name: "Jaringan Komputer", Credits: 3},
+				{Code: "IF204", Name: "Rekayasa Perangkat Lunak", Credits: 3},
+				{Code: "IF301", Name: "Sistem Terdistribusi", Credits: 3},
+			},
+			Prerequisites: []seedPrereq{
+				{CourseCode: "IF201", PrereqCode: "IF101", MinGP: 2.00},
+				{CourseCode: "IF202", PrereqCode: "IF101", MinGP: 2.00},
+				{CourseCode: "IF301", PrereqCode: "IF201", MinGP: 2.00},
+			},
+			Classes: []seedClass{
+				{CourseCode: "IF201", SectionCode: "IF-A", DayOfWeek: 1, StartTime: "08:00", EndTime: "10:00", Quota: 40},
+				{CourseCode: "IF203", SectionCode: "IF-A", DayOfWeek: 1, StartTime: "09:00", EndTime: "11:00", Quota: 35}, // intentional overlap with IF201
+				{CourseCode: "IF202", SectionCode: "IF-A", DayOfWeek: 1, StartTime: "10:00", EndTime: "12:00", Quota: 40},
+				{CourseCode: "IF204", SectionCode: "IF-A", DayOfWeek: 2, StartTime: "10:00", EndTime: "12:00", Quota: 30},
+				{CourseCode: "IF301", SectionCode: "IF-A", DayOfWeek: 3, StartTime: "13:00", EndTime: "15:00", Quota: 25}, // blocked until IF201 passed
+			},
+			Completed: map[string]float64{
+				"IF101": 3.50,
 			},
 		},
 		{
-			Code: "kampus-b",
-			Name: "Institut Teknologi Merdeka (Kampus B)",
+			Code:           "kampus-b",
+			Name:           "Institut Teknologi Merdeka (Kampus B)",
+			ProgramStudyID: ProdiSI,
+			CurriculumName: "Kurikulum 2026 — Sistem Informasi",
+			TermID:         TermB,
 			Users: []seedUser{
-				{
-					Email:    "admin@kampus-b.ac.id",
-					FullName: "Bima Mahendra",
-					Role:     "admin_kampus",
-				},
-				{
-					Email:          "prodi.si@kampus-b.ac.id",
-					FullName:       "Dr. Sinta Maharani",
-					Role:           "admin_prodi",
-					ProgramStudyID: &prodiSI,
-				},
-				{
-					Email:          "dosen.wali@kampus-b.ac.id",
-					FullName:       "Ir. Dimas Nugroho, M.T.",
-					Role:           "dosen",
-					ProgramStudyID: &prodiSI,
-				},
-				{
-					Email:          "mahasiswa@kampus-b.ac.id",
-					FullName:       "Farhan Akbar Hakim",
-					Role:           "mahasiswa",
-					ProgramStudyID: &prodiSI,
-					AdvisorEmail:   "dosen.wali@kampus-b.ac.id",
-				},
+				{Email: "admin@kampus-b.ac.id", FullName: "Bima Mahendra", Role: "admin_kampus"},
+				{Email: "prodi.si@kampus-b.ac.id", FullName: "Dr. Sinta Maharani", Role: "admin_prodi", ProgramStudyID: &ProdiSI},
+				{Email: "dosen.wali@kampus-b.ac.id", FullName: "Ir. Dimas Nugroho, M.T.", Role: "dosen", ProgramStudyID: &ProdiSI},
+				{Email: "mahasiswa@kampus-b.ac.id", FullName: "Farhan Akbar Hakim", Role: "mahasiswa", ProgramStudyID: &ProdiSI, AdvisorEmail: "dosen.wali@kampus-b.ac.id"},
+			},
+			Courses: []seedCourse{
+				{Code: "SI101", Name: "Pengantar Sistem Informasi", Credits: 3},
+				{Code: "SI201", Name: "Analisis & Desain Sistem", Credits: 3},
+				{Code: "SI202", Name: "Manajemen Basis Data", Credits: 3},
+				{Code: "SI301", Name: "Arsitektur Enterprise", Credits: 3},
+			},
+			Prerequisites: []seedPrereq{
+				{CourseCode: "SI201", PrereqCode: "SI101", MinGP: 2.00},
+				{CourseCode: "SI202", PrereqCode: "SI101", MinGP: 2.00},
+				{CourseCode: "SI301", PrereqCode: "SI201", MinGP: 2.00},
+			},
+			Classes: []seedClass{
+				{CourseCode: "SI201", SectionCode: "SI-A", DayOfWeek: 1, StartTime: "08:00", EndTime: "10:00", Quota: 40},
+				{CourseCode: "SI202", SectionCode: "SI-A", DayOfWeek: 2, StartTime: "08:00", EndTime: "10:00", Quota: 40},
+				{CourseCode: "SI301", SectionCode: "SI-A", DayOfWeek: 4, StartTime: "13:00", EndTime: "15:00", Quota: 30},
+			},
+			Completed: map[string]float64{
+				"SI101": 3.75,
 			},
 		},
 	}
@@ -117,6 +169,7 @@ func main() {
 		}
 
 		userIDsByEmail := make(map[string]uuid.UUID, len(campus.Users))
+		var lecturerID, studentID uuid.UUID
 		for _, u := range campus.Users {
 			var advisorID *uuid.UUID
 			if u.AdvisorEmail != "" {
@@ -124,14 +177,65 @@ func main() {
 					advisorID = &id
 				}
 			}
-
 			uid, err := upsertUser(ctx, pool, tenantID, u, passwordHash, advisorID)
 			if err != nil {
 				log.Fatalf("seed user %s: %v", u.Email, err)
 			}
 			userIDsByEmail[u.Email] = uid
+			if u.Role == "dosen" {
+				lecturerID = uid
+			}
+			if u.Role == "mahasiswa" {
+				studentID = uid
+			}
 		}
-		log.Printf("seeded tenant %s (%s) with %d demo users", campus.Code, tenantID, len(campus.Users))
+
+		curriculumID, err := upsertCurriculum(ctx, pool, tenantID, campus.ProgramStudyID, campus.CurriculumName)
+		if err != nil {
+			log.Fatalf("seed curriculum %s: %v", campus.Code, err)
+		}
+
+		courseIDs := make(map[string]uuid.UUID, len(campus.Courses))
+		for _, c := range campus.Courses {
+			cid, err := upsertCourse(ctx, pool, tenantID, curriculumID, c)
+			if err != nil {
+				log.Fatalf("seed course %s: %v", c.Code, err)
+			}
+			courseIDs[c.Code] = cid
+		}
+
+		for _, pr := range campus.Prerequisites {
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO course_prerequisites (tenant_id, course_id, prerequisite_course_id, min_grade_point)
+				VALUES ($1, $2, $3, $4)
+				ON CONFLICT (tenant_id, course_id, prerequisite_course_id) DO NOTHING
+			`, tenantID, courseIDs[pr.CourseCode], courseIDs[pr.PrereqCode], pr.MinGP); err != nil {
+				log.Fatalf("seed prereq %s -> %s: %v", pr.PrereqCode, pr.CourseCode, err)
+			}
+		}
+
+		for code, gp := range campus.Completed {
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO student_completed_courses (tenant_id, student_id, course_id, grade_point)
+				VALUES ($1, $2, $3, $4)
+				ON CONFLICT (tenant_id, student_id, course_id) DO UPDATE SET grade_point = EXCLUDED.grade_point
+			`, tenantID, studentID, courseIDs[code], gp); err != nil {
+				log.Fatalf("seed completed course %s: %v", code, err)
+			}
+		}
+
+		for _, cl := range campus.Classes {
+			classID, remaining, err := upsertClass(ctx, pool, tenantID, campus.TermID, courseIDs[cl.CourseCode], lecturerID, cl)
+			if err != nil {
+				log.Fatalf("seed class %s-%s: %v", cl.CourseCode, cl.SectionCode, err)
+			}
+			if gatekeeper != nil {
+				_ = gatekeeper.SetClassQuota(ctx, tenantID, classID, remaining)
+			}
+		}
+
+		log.Printf("seeded tenant %s (%s): %d users, %d courses, %d classes",
+			campus.Code, tenantID, len(campus.Users), len(campus.Courses), len(campus.Classes))
 	}
 
 	log.Printf("seeding complete (default demo password: %s)", defaultDemoPassword)
@@ -142,7 +246,6 @@ func upsertTenant(ctx context.Context, pool *pgxpool.Pool, code, name, encSecret
 	if err != nil {
 		return uuid.Nil, err
 	}
-
 	var id uuid.UUID
 	err = pool.QueryRow(ctx, `
 		INSERT INTO tenants (code, name, public_key_ed25519, encrypted_private_key, is_active)
@@ -166,4 +269,42 @@ func upsertUser(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, u s
 		RETURNING id
 	`, tenantID, u.Email, u.FullName, passwordHash, u.Role, u.ProgramStudyID, advisorID).Scan(&id)
 	return id, err
+}
+
+func upsertCurriculum(ctx context.Context, pool *pgxpool.Pool, tenantID, prodiID uuid.UUID, name string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := pool.QueryRow(ctx, `
+		INSERT INTO curriculum_versions (tenant_id, program_study_id, name, is_active)
+		VALUES ($1, $2, $3, TRUE)
+		ON CONFLICT (tenant_id, program_study_id, name) DO UPDATE SET is_active = TRUE
+		RETURNING id
+	`, tenantID, prodiID, name).Scan(&id)
+	return id, err
+}
+
+func upsertCourse(ctx context.Context, pool *pgxpool.Pool, tenantID, curriculumID uuid.UUID, c seedCourse) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := pool.QueryRow(ctx, `
+		INSERT INTO courses (tenant_id, curriculum_version_id, code, name, credits)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (tenant_id, curriculum_version_id, code) DO UPDATE
+		SET name = EXCLUDED.name, credits = EXCLUDED.credits
+		RETURNING id
+	`, tenantID, curriculumID, c.Code, c.Name, c.Credits).Scan(&id)
+	return id, err
+}
+
+func upsertClass(ctx context.Context, pool *pgxpool.Pool, tenantID, termID, courseID, lecturerID uuid.UUID, cl seedClass) (uuid.UUID, int, error) {
+	var id uuid.UUID
+	var remaining int
+	err := pool.QueryRow(ctx, `
+		INSERT INTO class_sections (tenant_id, term_id, course_id, lecturer_id, section_code, day_of_week, start_time, end_time, quota)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, $9)
+		ON CONFLICT (tenant_id, term_id, course_id, section_code) DO UPDATE
+		SET day_of_week = EXCLUDED.day_of_week,
+		    start_time = EXCLUDED.start_time,
+		    end_time = EXCLUDED.end_time
+		RETURNING id, (quota - enrolled_count)
+	`, tenantID, termID, courseID, lecturerID, cl.SectionCode, cl.DayOfWeek, cl.StartTime, cl.EndTime, cl.Quota).Scan(&id, &remaining)
+	return id, remaining, err
 }

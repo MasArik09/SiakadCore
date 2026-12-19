@@ -1,6 +1,13 @@
 import type {
   AuthSession,
+  ClassSection,
+  CompletedCourse,
+  Course,
+  CurriculumVersion,
   DemoTenantGroup,
+  Enrollment,
+  MyEnrollmentsResponse,
+  Prerequisite,
   TenantDetail,
   UsersListResponse,
 } from "./types";
@@ -33,6 +40,10 @@ async function request<T>(
     headers,
     cache: "no-store",
   });
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
 
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -90,4 +101,132 @@ export async function fetchTenantUsers(
   session: AuthSession
 ): Promise<UsersListResponse> {
   return request<UsersListResponse>("/api/v1/users", {}, session);
+}
+
+export async function fetchClasses(
+  session: AuthSession
+): Promise<ClassSection[]> {
+  const res = await request<{ data: ClassSection[] }>(
+    "/api/v1/classes",
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function fetchMyEnrollments(
+  session: AuthSession
+): Promise<MyEnrollmentsResponse> {
+  return request<MyEnrollmentsResponse>("/api/v1/krs/my", {}, session);
+}
+
+export async function fetchCompletedCourses(
+  session: AuthSession
+): Promise<CompletedCourse[]> {
+  const res = await request<{ data: CompletedCourse[] }>(
+    "/api/v1/krs/completed",
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function submitKRS(
+  session: AuthSession,
+  input: { term_id?: string; class_section_ids: string[] }
+): Promise<Enrollment[]> {
+  const res = await request<{ data: Enrollment[] }>(
+    "/api/v1/krs/submit",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    session
+  );
+  return res.data;
+}
+
+export async function fetchAdviseeEnrollments(
+  session: AuthSession
+): Promise<Enrollment[]> {
+  const res = await request<{ data: Enrollment[] }>(
+    "/api/v1/krs/advisees",
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function approveEnrollment(
+  session: AuthSession,
+  enrollmentId: string,
+  status: "APPROVED" | "DROPPED"
+): Promise<Enrollment> {
+  const res = await request<{ data: Enrollment }>(
+    `/api/v1/krs/${enrollmentId}/approve`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    },
+    session
+  );
+  return res.data;
+}
+
+export async function fetchCurriculums(
+  session: AuthSession
+): Promise<CurriculumVersion[]> {
+  const res = await request<{ data: CurriculumVersion[] }>(
+    "/api/v1/curriculums",
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function fetchCourses(
+  session: AuthSession,
+  curriculumId?: string
+): Promise<Course[]> {
+  const qs = curriculumId
+    ? `?curriculum_version_id=${encodeURIComponent(curriculumId)}`
+    : "";
+  const res = await request<{ data: Course[] }>(
+    `/api/v1/courses${qs}`,
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function fetchPrerequisites(
+  session: AuthSession,
+  curriculumId: string
+): Promise<Prerequisite[]> {
+  const res = await request<{ data: Prerequisite[] }>(
+    `/api/v1/curriculums/${curriculumId}/prerequisites`,
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function addPrerequisite(
+  session: AuthSession,
+  curriculumId: string,
+  input: {
+    course_id: string;
+    prerequisite_course_id: string;
+    min_grade_point: number;
+  }
+): Promise<Prerequisite> {
+  const res = await request<{ data: Prerequisite }>(
+    `/api/v1/curriculums/${curriculumId}/prerequisites`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    session
+  );
+  return res.data;
 }

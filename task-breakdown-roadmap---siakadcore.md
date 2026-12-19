@@ -40,26 +40,26 @@
 
 ### 2.1 Kurikulum Versioning & Validator Prasyarat DAG
 
-* \[ \] Buat migrasi SQL untuk tabel `curriculum_versions`, `courses`, `course_prerequisites`, `course_equivalencies`, `class_sections`, dan `enrollments` (beserta kebijakan RLS dan `CHECK (enrolled_count <= quota)`).
-* \[ \] Implementasikan modul `academic`: CRUD kurikulum, mata kuliah, dan kelas.
-* \[ \] Implementasikan algoritma *Topological Sort* (Algoritma Kahn) pada `POST /api/v1/curriculums/:id/prerequisites` untuk menolak *circular dependency* (`422 Unprocessable Entity`).
-* \[ \] Tulis *unit test* untuk menguji graf prasyarat valid maupun yang memiliki siklus (A $\rightarrow$ B $\rightarrow$ C $\rightarrow$ A).
+* \[x\] Buat migrasi SQL untuk tabel `curriculum_versions`, `courses`, `course_prerequisites`, `course_equivalencies`, `class_sections`, dan `enrollments` (beserta kebijakan RLS dan `CHECK (enrolled_count <= quota)`).
+* \[x\] Implementasikan modul `academic`: CRUD kurikulum, mata kuliah, dan kelas.
+* \[x\] Implementasikan algoritma *Topological Sort* (Algoritma Kahn) pada `POST /api/v1/curriculums/:id/prerequisites` untuk menolak *circular dependency* (`422 Unprocessable Entity`).
+* \[x\] Tulis *unit test* untuk menguji graf prasyarat valid maupun yang memiliki siklus (A $\rightarrow$ B $\rightarrow$ C $\rightarrow$ A).
 
 ### 2.2 Mesin KRS High-Concurrency (Hybrid Redis + PostgreSQL)
 
-* \[ \] Buat *seeder* sinkronisasi kuota kelas awal dari PostgreSQL ke Redis (`krs:quota:{tenant_id}:{class_section_id}`).
-* \[ \] Implementasikan validasi pra-kunci di modul `enrollment`: cek batas SKS, kelulusan prasyarat DAG, dan deteksi bentrok jadwal (`start_a < end_b AND start_b < end_a`).
-* \[ \] Implementasikan *deterministic lock ordering* (mengurutkan `class_section_ids` secara menaik).
-* \[ \] Implementasikan Redis Lua Script atomik sebagai gerbang kuota + *compensating rollback* (`INCR`) jika transaksi PostgreSQL gagal.
-* \[ \] Implementasikan transaksi PostgreSQL `SELECT ... FOR UPDATE` pada `POST /api/v1/krs/submit`.
-* \[ \] Implementasikan `PATCH /api/v1/krs/:id/approve` dengan validasi ABAC (`advisor_id == dosen.id`).
+* \[x\] Buat *seeder* sinkronisasi kuota kelas awal dari PostgreSQL ke Redis (`krs:quota:{tenant_id}:{class_section_id}`).
+* \[x\] Implementasikan validasi pra-kunci di modul `enrollment`: cek batas SKS, kelulusan prasyarat DAG, dan deteksi bentrok jadwal (`start_a < end_b AND start_b < end_a`).
+* \[x\] Implementasikan *deterministic lock ordering* (mengurutkan `class_section_ids` secara menaik).
+* \[x\] Implementasikan Redis Lua Script atomik sebagai gerbang kuota + *compensating rollback* (`INCR`) jika transaksi PostgreSQL gagal.
+* \[x\] Implementasikan transaksi PostgreSQL `SELECT ... FOR UPDATE` pada `POST /api/v1/krs/submit`.
+* \[x\] Implementasikan `PATCH /api/v1/krs/:id/approve` dengan validasi ABAC (`advisor_id == dosen.id`).
 
 ### 2.3 Antarmuka KRS & Uji Beban k6 Pertama
 
-* \[ \] Bangun halaman pengisian KRS untuk Mahasiswa dan halaman persetujuan KRS untuk Dosen Wali di Next.js.
-* \[ \] Buat skrip *seeding* 500 akun mahasiswa dan 1 kelas berkuota 40 kursi.
-* \[ \] Tulis skrip `loadtest/krs_race.js` menggunakan Grafana k6: 500 *virtual users* memanggil `POST /api/v1/krs/submit` pada detik yang sama.
-* \[ \] Jalankan uji beban dan verifikasi di PostgreSQL bahwa tepat 40 baris tersimpan di `enrollments` dan `enrolled_count = 40` tanpa satu pun *deadlock* atau *overbooking*.
+* \[x\] Bangun halaman pengisian KRS untuk Mahasiswa dan halaman persetujuan KRS untuk Dosen Wali di Next.js.
+* \[x\] Buat skrip *seeding* 500 akun mahasiswa dan 1 kelas berkuota 40 kursi.
+* \[x\] Tulis skrip `loadtest/krs_race.js` menggunakan Grafana k6: 500 *virtual users* memanggil `POST /api/v1/krs/submit` pada detik yang sama.
+* \[x\] Jalankan uji beban dan verifikasi di PostgreSQL bahwa tepat 40 baris tersimpan di `enrollments` dan `enrolled_count = 40` tanpa satu pun *deadlock* atau *overbooking*.
 
 **Definition of Done (DoD) Fase 2:** Skrip k6 membuktikan 0 *overbooking* dan 0 *deadlock* pada perebutan 40 kursi oleh 500 pengguna, serta validator DAG berhasil menolak prasyarat melingkar.
 

@@ -83,3 +83,9 @@ export function roleBadgeClass(role: UserRole): string {
       return "bg-rose-100 text-rose-800 border-rose-200";
   }
 }
+
+const dayNames = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
+
+export function formatDay(dayOfWeek: number): string {
+  return dayNames[dayOfWeek] || `Hari ${dayOfWeek}`;
+}

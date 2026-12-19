@@ -13,6 +13,8 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
+	"github.com/siakadcore/backend/internal/modules/academic"
+	"github.com/siakadcore/backend/internal/modules/enrollment"
 	"github.com/siakadcore/backend/internal/modules/identity"
 	"github.com/siakadcore/backend/internal/modules/tenant"
 	"github.com/siakadcore/backend/internal/platform/auth"
@@ -57,6 +59,26 @@ func main() {
 	identityRepo := identity.NewRepository(pool)
 	identityHandler := identity.NewHandler(identityRepo, tenantRepo, jwtMgr, cfg.EnableDemoMode)
 
+	quotaGatekeeper := enrollment.NewQuotaGatekeeper(redisClient)
+	enrollmentService := enrollment.NewService(pool, quotaGatekeeper)
+	enrollmentHandler := enrollment.NewHandler(enrollmentService)
+
+	academicRepo := academic.NewRepository(pool)
+	academicHandler := academic.NewHandler(academicRepo, quotaGatekeeper)
+
+	// Warm Redis quota counters from PostgreSQL for all active tenants on startup.
+	if tenants, err := tenantRepo.ListActive(ctx); err == nil {
+		totalSynced := 0
+		for _, t := range tenants {
+			if n, syncErr := enrollmentService.SyncTenantQuotas(ctx, t.ID); syncErr == nil {
+				totalSynced += n
+			} else {
+				log.Printf("warn: failed to sync quotas for tenant %s: %v", t.Code, syncErr)
+			}
+		}
+		log.Printf("synced %d class section quota counter(s) to redis", totalSynced)
+	}
+
 	app := fiber.New(fiber.Config{
 		AppName:      "SiakadCore API",
 		ReadTimeout:  15 * time.Second,
@@ -92,7 +114,7 @@ func main() {
 		}
 
 		return c.Status(statusCode).JSON(fiber.Map{
-			"status": overall,
+			"status":  overall,
 			"service": "siakadcore-api",
 			"dependencies": fiber.Map{
 				"postgres": dbStatus,
@@ -115,6 +137,29 @@ func main() {
 	protected := v1.Group("", middleware.RequireAuth(jwtMgr))
 	protected.Get("/tenants/current", tenantHandler.GetCurrent)
 	protected.Get("/users", identityHandler.ListUsers)
+
+	adminOnly := middleware.RequireRoles("super_admin", "admin_kampus", "admin_prodi")
+	studentOnly := middleware.RequireRoles("mahasiswa")
+	advisorOnly := middleware.RequireRoles("dosen", "admin_prodi", "admin_kampus")
+
+	// Academic & Curriculum Versioning (Fase 2.1)
+	protected.Get("/curriculums", academicHandler.ListCurriculums)
+	protected.Post("/curriculums", adminOnly, academicHandler.CreateCurriculum)
+	protected.Get("/curriculums/:id/prerequisites", academicHandler.ListPrerequisites)
+	protected.Post("/curriculums/:id/prerequisites", adminOnly, academicHandler.AddPrerequisite)
+	protected.Delete("/curriculums/:id/prerequisites", adminOnly, academicHandler.DeletePrerequisite)
+	protected.Get("/courses", academicHandler.ListCourses)
+	protected.Post("/courses", adminOnly, academicHandler.CreateCourse)
+	protected.Get("/classes", academicHandler.ListClasses)
+	protected.Post("/classes", adminOnly, academicHandler.CreateClass)
+
+	// High-Concurrency KRS Engine (Fase 2.2)
+	protected.Post("/krs/submit", studentOnly, enrollmentHandler.Submit)
+	protected.Get("/krs/my", studentOnly, enrollmentHandler.ListMy)
+	protected.Get("/krs/completed", studentOnly, enrollmentHandler.ListCompleted)
+	protected.Get("/krs/advisees", advisorOnly, enrollmentHandler.ListAdvisees)
+	protected.Patch("/krs/:id/approve", advisorOnly, enrollmentHandler.Approve)
+	protected.Post("/krs/sync-quotas", adminOnly, enrollmentHandler.SyncQuotas)
 
 	addr := ":" + cfg.APIPort
 	go func() {

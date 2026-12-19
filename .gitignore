@@ -17,6 +17,9 @@ frontend/.next/
 frontend/out/
 frontend/next-env.d.ts
 
+# Loadtest generated tokens
+loadtest/tokens.json
+
 # IDE / OS
 .DS_Store
 Thumbs.db

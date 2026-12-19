@@ -101,7 +101,7 @@ func (h *Handler) ListDemoAccounts(c *fiber.Ctx) error {
 
 	groups := make([]DemoTenantGroup, 0, len(activeTenants))
 	for _, tInfo := range activeTenants {
-		users, err := h.repo.ListAll(c.UserContext(), tInfo.ID)
+		users, _, err := h.repo.ListAll(c.UserContext(), tInfo.ID)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to load demo users"})
 		}
@@ -186,7 +186,7 @@ func (h *Handler) Me(c *fiber.Ctx) error {
 
 func (h *Handler) ListUsers(c *fiber.Ctx) error {
 	claims := middleware.GetClaims(c)
-	users, err := h.repo.ListAll(c.UserContext(), claims.TenantID)
+	users, total, err := h.repo.ListAll(c.UserContext(), claims.TenantID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to list users"})
 	}
@@ -195,6 +195,7 @@ func (h *Handler) ListUsers(c *fiber.Ctx) error {
 		"data": users,
 		"meta": fiber.Map{
 			"count":           len(users),
+			"total_count":     total,
 			"tenant_id":       claims.TenantID,
 			"tenant_code":     claims.TenantCode,
 			"rls_enforced":    true,

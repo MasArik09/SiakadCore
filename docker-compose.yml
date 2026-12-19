@@ -38,10 +38,14 @@ services:
     container_name: siakadcore-bootstrap
     environment:
       DATABASE_ADMIN_URL: postgres://${POSTGRES_USER:-siakad_admin}:${POSTGRES_PASSWORD:-siakad_admin_secret}@postgres:5432/${POSTGRES_DB:-siakadcore}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      JWT_SECRET: ${JWT_SECRET:-siakadcore-dev-jwt-secret-change-in-production-32bytes}
       TENANT_KEY_ENCRYPTION_SECRET: ${TENANT_KEY_ENCRYPTION_SECRET:-0123456789abcdef0123456789abcdef}
     command: ["sh", "-c", "migrate up && seed"]
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: "no"
 

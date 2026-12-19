@@ -53,3 +53,23 @@ func GetClaims(c *fiber.Ctx) *auth.Claims {
 	claims, _ := c.Locals(claimsLocalKey).(*auth.Claims)
 	return claims
 }
+
+// RequireRoles enforces RBAC on protected routes (must be placed after RequireAuth).
+func RequireRoles(allowed ...string) fiber.Handler {
+	set := make(map[string]struct{}, len(allowed))
+	for _, r := range allowed {
+		set[strings.ToLower(r)] = struct{}{}
+	}
+	return func(c *fiber.Ctx) error {
+		claims := GetClaims(c)
+		if claims == nil {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		if _, ok := set[strings.ToLower(claims.Role)]; !ok {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+				"error": "insufficient role permissions for this resource",
+			})
+		}
+		return c.Next()
+	}
+}
