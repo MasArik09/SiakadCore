@@ -124,25 +124,31 @@ func main() {
 	for i := 1; i <= studentCount; i++ {
 		email := fmt.Sprintf("loadtest-mhs-%03d@kampus-a.ac.id", i)
 		fullName := fmt.Sprintf("Mahasiswa Loadtest %03d", i)
+		nim := fmt.Sprintf("LT2026%04d", i)
 
 		var uid uuid.UUID
 		if err := pool.QueryRow(ctx, `
-			INSERT INTO users (tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id)
-			VALUES ($1, $2, $3, $4, 'mahasiswa', $5, $6)
-			ON CONFLICT (tenant_id, email) DO UPDATE SET full_name = EXCLUDED.full_name
+			INSERT INTO users (tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id, nim, curriculum_version_id, last_ips)
+			VALUES ($1, $2, $3, $4, 'mahasiswa', $5, $6, $7, $8, 3.50)
+			ON CONFLICT (tenant_id, email) DO UPDATE
+			SET full_name = EXCLUDED.full_name,
+			    nim = EXCLUDED.nim,
+			    curriculum_version_id = EXCLUDED.curriculum_version_id,
+			    last_ips = EXCLUDED.last_ips
 			RETURNING id
-		`, tenantID, email, fullName, passwordHash, prodiIF, lecturerID).Scan(&uid); err != nil {
+		`, tenantID, email, fullName, passwordHash, prodiIF, lecturerID, nim, curriculumID).Scan(&uid); err != nil {
 			log.Fatalf("upsert loadtest user %s: %v", email, err)
 		}
 
 		pair, err := jwtMgr.GeneratePair(auth.Subject{
-			UserID:     uid,
-			TenantID:   tenantID,
-			TenantCode: "kampus-a",
-			TenantName: tenantName,
-			Role:       "mahasiswa",
-			Email:      email,
-			FullName:   fullName,
+			UserID:         uid,
+			TenantID:       tenantID,
+			TenantCode:     "kampus-a",
+			TenantName:     tenantName,
+			Role:           "mahasiswa",
+			ProgramStudyID: &prodiIF,
+			Email:          email,
+			FullName:       fullName,
 		})
 		if err != nil {
 			log.Fatalf("mint token %s: %v", email, err)

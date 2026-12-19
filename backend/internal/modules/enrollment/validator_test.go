@@ -40,3 +40,29 @@ func TestSchedulesConflict(t *testing.T) {
 		t.Fatal("expected conflict against existing enrollment")
 	}
 }
+
+func TestMaxCreditsForIPS(t *testing.T) {
+	ptr := func(v float64) *float64 { return &v }
+	cases := []struct {
+		name string
+		ips  *float64
+		want int
+	}{
+		{"nil freshman defaults to 24", nil, 24},
+		{"3.50 gets 24", ptr(3.50), 24},
+		{"3.00 boundary gets 24", ptr(3.00), 24},
+		{"2.99 gets 21", ptr(2.99), 21},
+		{"2.50 boundary gets 21", ptr(2.50), 21},
+		{"2.49 gets 18", ptr(2.49), 18},
+		{"2.00 boundary gets 18", ptr(2.00), 18},
+		{"1.99 gets 15", ptr(1.99), 15},
+		{"0.00 gets 15", ptr(0.00), 15},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MaxCreditsForIPS(tc.ips); got != tc.want {
+				t.Fatalf("MaxCreditsForIPS(%v)=%d, want %d", tc.ips, got, tc.want)
+			}
+		})
+	}
+}

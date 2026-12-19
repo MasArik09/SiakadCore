@@ -23,14 +23,15 @@ var (
 )
 
 type Claims struct {
-	UserID     uuid.UUID `json:"uid"`
-	TenantID   uuid.UUID `json:"tenant_id"`
-	TenantCode string    `json:"tenant_code"`
-	TenantName string    `json:"tenant_name"`
-	Role       string    `json:"role"`
-	Email      string    `json:"email"`
-	FullName   string    `json:"full_name"`
-	TokenType  string    `json:"token_type"`
+	UserID         uuid.UUID  `json:"uid"`
+	TenantID       uuid.UUID  `json:"tenant_id"`
+	TenantCode     string     `json:"tenant_code"`
+	TenantName     string     `json:"tenant_name"`
+	Role           string     `json:"role"`
+	ProgramStudyID *uuid.UUID `json:"program_study_id,omitempty"`
+	Email          string     `json:"email"`
+	FullName       string     `json:"full_name"`
+	TokenType      string     `json:"token_type"`
 	jwt.RegisteredClaims
 }
 
@@ -42,13 +43,14 @@ type TokenPair struct {
 }
 
 type Subject struct {
-	UserID     uuid.UUID
-	TenantID   uuid.UUID
-	TenantCode string
-	TenantName string
-	Role       string
-	Email      string
-	FullName   string
+	UserID         uuid.UUID
+	TenantID       uuid.UUID
+	TenantCode     string
+	TenantName     string
+	Role           string
+	ProgramStudyID *uuid.UUID
+	Email          string
+	FullName       string
 }
 
 type JWTManager struct {
@@ -85,14 +87,15 @@ func (m *JWTManager) GeneratePair(sub Subject) (TokenPair, error) {
 func (m *JWTManager) sign(sub Subject, tokenType string, ttl time.Duration) (string, error) {
 	now := time.Now().UTC()
 	claims := Claims{
-		UserID:     sub.UserID,
-		TenantID:   sub.TenantID,
-		TenantCode: sub.TenantCode,
-		TenantName: sub.TenantName,
-		Role:       sub.Role,
-		Email:      sub.Email,
-		FullName:   sub.FullName,
-		TokenType:  tokenType,
+		UserID:         sub.UserID,
+		TenantID:       sub.TenantID,
+		TenantCode:     sub.TenantCode,
+		TenantName:     sub.TenantName,
+		Role:           sub.Role,
+		ProgramStudyID: sub.ProgramStudyID,
+		Email:          sub.Email,
+		FullName:       sub.FullName,
+		TokenType:      tokenType,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    issuer,
 			Subject:   sub.UserID.String(),

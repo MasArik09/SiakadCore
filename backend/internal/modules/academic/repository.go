@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("academic resource not found")
-	ErrConflict = errors.New("resource already exists")
+	ErrNotFound       = errors.New("academic resource not found")
+	ErrConflict       = errors.New("resource already exists")
+	ErrForbiddenProdi = errors.New("forbidden: admin_prodi can only manage resources in their assigned program study")
 )
 
 type Repository struct {
@@ -23,6 +24,30 @@ type Repository struct {
 
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
+}
+
+func (r *Repository) ListTerms(ctx context.Context, tenantID uuid.UUID) ([]AcademicTerm, error) {
+	items := []AcademicTerm{}
+	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, tenant_id, code, name, is_active, created_at
+			FROM academic_terms
+			ORDER BY is_active DESC, created_at DESC, code DESC
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var term AcademicTerm
+			if err := rows.Scan(&term.ID, &term.TenantID, &term.Code, &term.Name, &term.IsActive, &term.CreatedAt); err != nil {
+				return err
+			}
+			items = append(items, term)
+		}
+		return rows.Err()
+	})
+	return items, err
 }
 
 func (r *Repository) ListCurriculums(ctx context.Context, tenantID uuid.UUID) ([]CurriculumVersion, error) {
@@ -49,7 +74,10 @@ func (r *Repository) ListCurriculums(ctx context.Context, tenantID uuid.UUID) ([
 	return items, err
 }
 
-func (r *Repository) CreateCurriculum(ctx context.Context, tenantID uuid.UUID, req CreateCurriculumRequest) (CurriculumVersion, error) {
+func (r *Repository) CreateCurriculum(ctx context.Context, tenantID uuid.UUID, allowedProdiID *uuid.UUID, req CreateCurriculumRequest) (CurriculumVersion, error) {
+	if allowedProdiID != nil && req.ProgramStudyID != *allowedProdiID {
+		return CurriculumVersion{}, ErrForbiddenProdi
+	}
 	active := true
 	if req.IsActive != nil {
 		active = *req.IsActive
@@ -101,9 +129,21 @@ func (r *Repository) ListCourses(ctx context.Context, tenantID uuid.UUID, curric
 	return items, err
 }
 
-func (r *Repository) CreateCourse(ctx context.Context, tenantID uuid.UUID, req CreateCourseRequest) (Course, error) {
+func (r *Repository) CreateCourse(ctx context.Context, tenantID uuid.UUID, allowedProdiID *uuid.UUID, req CreateCourseRequest) (Course, error) {
 	var c Course
 	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		if allowedProdiID != nil {
+			var prodiID uuid.UUID
+			if err := tx.QueryRow(ctx, `SELECT program_study_id FROM curriculum_versions WHERE id = $1`, req.CurriculumVersionID).Scan(&prodiID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrNotFound
+				}
+				return err
+			}
+			if prodiID != *allowedProdiID {
+				return ErrForbiddenProdi
+			}
+		}
 		return tx.QueryRow(ctx, `
 			INSERT INTO courses (tenant_id, curriculum_version_id, code, name, credits)
 			VALUES ($1, $2, $3, $4, $5)
@@ -147,9 +187,9 @@ func (r *Repository) ListPrerequisites(ctx context.Context, tenantID, curriculum
 	return items, err
 }
 
-// AddPrerequisite loads the curriculum graph under an RLS transaction, validates it
-// with Kahn's algorithm, and inserts the edge only if no cycle is introduced.
-func (r *Repository) AddPrerequisite(ctx context.Context, tenantID, curriculumID uuid.UUID, req AddPrerequisiteRequest) (Prerequisite, error) {
+// AddPrerequisite loads the curriculum graph under an RLS transaction, enforces ABAC for admin_prodi,
+// validates it with Kahn's algorithm, and inserts the edge only if no cycle is introduced.
+func (r *Repository) AddPrerequisite(ctx context.Context, tenantID, curriculumID uuid.UUID, allowedProdiID *uuid.UUID, req AddPrerequisiteRequest) (Prerequisite, error) {
 	minGP := 2.00
 	if req.MinGradePoint != nil {
 		minGP = *req.MinGradePoint
@@ -158,12 +198,15 @@ func (r *Repository) AddPrerequisite(ctx context.Context, tenantID, curriculumID
 	var result Prerequisite
 	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		// Lock curriculum row to serialize concurrent DAG edits for this version.
-		var lockedID uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id FROM curriculum_versions WHERE id = $1 FOR UPDATE`, curriculumID).Scan(&lockedID); err != nil {
+		var lockedID, prodiID uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id, program_study_id FROM curriculum_versions WHERE id = $1 FOR UPDATE`, curriculumID).Scan(&lockedID, &prodiID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
 			return err
+		}
+		if allowedProdiID != nil && prodiID != *allowedProdiID {
+			return ErrForbiddenProdi
 		}
 
 		// Verify both courses belong to this curriculum.
@@ -195,6 +238,10 @@ func (r *Repository) AddPrerequisite(ctx context.Context, tenantID, curriculumID
 			}
 			nodes = append(nodes, id)
 		}
+		if err := nodeRows.Err(); err != nil {
+			nodeRows.Close()
+			return err
+		}
 		nodeRows.Close()
 
 		// Load existing prerequisite edges in curriculum.
@@ -215,6 +262,10 @@ func (r *Repository) AddPrerequisite(ctx context.Context, tenantID, curriculumID
 				return err
 			}
 			edges = append(edges, e)
+		}
+		if err := edgeRows.Err(); err != nil {
+			edgeRows.Close()
+			return err
 		}
 		edgeRows.Close()
 
@@ -247,12 +298,28 @@ func (r *Repository) AddPrerequisite(ctx context.Context, tenantID, curriculumID
 	return result, mapPGError(err)
 }
 
-func (r *Repository) DeletePrerequisite(ctx context.Context, tenantID, courseID, prereqID uuid.UUID) error {
+func (r *Repository) DeletePrerequisite(ctx context.Context, tenantID, curriculumID, courseID, prereqID uuid.UUID, allowedProdiID *uuid.UUID) error {
 	return db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		if allowedProdiID != nil {
+			var prodiID uuid.UUID
+			if err := tx.QueryRow(ctx, `SELECT program_study_id FROM curriculum_versions WHERE id = $1`, curriculumID).Scan(&prodiID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrNotFound
+				}
+				return err
+			}
+			if prodiID != *allowedProdiID {
+				return ErrForbiddenProdi
+			}
+		}
 		tag, err := tx.Exec(ctx, `
-			DELETE FROM course_prerequisites
-			WHERE course_id = $1 AND prerequisite_course_id = $2
-		`, courseID, prereqID)
+			DELETE FROM course_prerequisites cp
+			USING courses c
+			WHERE cp.course_id = c.id
+			  AND c.curriculum_version_id = $1
+			  AND cp.course_id = $2
+			  AND cp.prerequisite_course_id = $3
+		`, curriculumID, courseID, prereqID)
 		if err != nil {
 			return err
 		}
@@ -316,9 +383,26 @@ func (r *Repository) ListClasses(ctx context.Context, tenantID uuid.UUID, termID
 	return items, err
 }
 
-func (r *Repository) CreateClass(ctx context.Context, tenantID uuid.UUID, req CreateClassSectionRequest) (ClassSection, error) {
+func (r *Repository) CreateClass(ctx context.Context, tenantID uuid.UUID, allowedProdiID *uuid.UUID, req CreateClassSectionRequest) (ClassSection, error) {
 	var cs ClassSection
 	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
+		if allowedProdiID != nil {
+			var prodiID uuid.UUID
+			if err := tx.QueryRow(ctx, `
+				SELECT cv.program_study_id
+				FROM courses c
+				JOIN curriculum_versions cv ON cv.id = c.curriculum_version_id
+				WHERE c.id = $1
+			`, req.CourseID).Scan(&prodiID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrNotFound
+				}
+				return err
+			}
+			if prodiID != *allowedProdiID {
+				return ErrForbiddenProdi
+			}
+		}
 		var id uuid.UUID
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO class_sections (tenant_id, term_id, course_id, lecturer_id, section_code, day_of_week, start_time, end_time, quota)

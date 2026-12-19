@@ -9,14 +9,16 @@ import (
 
 func TestJWTManagerRoundTripAndTypeEnforcement(t *testing.T) {
 	mgr := NewJWTManager("test-secret-key-at-least-16-chars", 15*time.Minute, time.Hour)
+	prodiID := uuid.New()
 	sub := Subject{
-		UserID:     uuid.New(),
-		TenantID:   uuid.New(),
-		TenantCode: "kampus-a",
-		TenantName: "Universitas Nusantara",
-		Role:       "admin_kampus",
-		Email:      "admin@kampus-a.ac.id",
-		FullName:   "Raka Pratama",
+		UserID:         uuid.New(),
+		TenantID:       uuid.New(),
+		TenantCode:     "kampus-a",
+		TenantName:     "Universitas Nusantara",
+		Role:           "admin_prodi",
+		ProgramStudyID: &prodiID,
+		Email:          "prodi.if@kampus-a.ac.id",
+		FullName:       "Dr. Nabila Kusuma",
 	}
 
 	pair, err := mgr.GeneratePair(sub)
@@ -33,6 +35,9 @@ func TestJWTManagerRoundTripAndTypeEnforcement(t *testing.T) {
 	}
 	if claims.UserID != sub.UserID || claims.TenantID != sub.TenantID || claims.Role != sub.Role || claims.TenantCode != sub.TenantCode {
 		t.Fatalf("claims mismatch: got %+v, want %+v", claims, sub)
+	}
+	if claims.ProgramStudyID == nil || *claims.ProgramStudyID != prodiID {
+		t.Fatalf("program_study_id mismatch: got %v, want %s", claims.ProgramStudyID, prodiID)
 	}
 
 	if _, err := mgr.Parse(pair.RefreshToken, TokenTypeAccess); err != ErrWrongTokenType {

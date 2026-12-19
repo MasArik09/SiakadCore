@@ -49,6 +49,10 @@ func (h *Handler) ListMy(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to load enrollments"})
 	}
+	maxCredits, lastIPS, err := h.service.GetStudentCreditAllowance(c.UserContext(), claims.TenantID, claims.UserID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to load credit allowance"})
+	}
 	totalCredits := 0
 	for _, it := range items {
 		totalCredits += it.Credits
@@ -58,7 +62,8 @@ func (h *Handler) ListMy(c *fiber.Ctx) error {
 		"meta": fiber.Map{
 			"count":         len(items),
 			"total_credits": totalCredits,
-			"max_credits":   DefaultMaxCredits,
+			"max_credits":   maxCredits,
+			"last_ips":      lastIPS,
 		},
 	})
 }

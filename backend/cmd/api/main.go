@@ -142,7 +142,8 @@ func main() {
 	studentOnly := middleware.RequireRoles("mahasiswa")
 	advisorOnly := middleware.RequireRoles("dosen", "admin_prodi", "admin_kampus")
 
-	// Academic & Curriculum Versioning (Fase 2.1)
+	// Academic & Curriculum Versioning (Fase 2.1 + Hardening)
+	protected.Get("/terms", academicHandler.ListTerms)
 	protected.Get("/curriculums", academicHandler.ListCurriculums)
 	protected.Post("/curriculums", adminOnly, academicHandler.CreateCurriculum)
 	protected.Get("/curriculums/:id/prerequisites", academicHandler.ListPrerequisites)

@@ -19,6 +19,7 @@ type Config struct {
 	JWTRefreshTTL             time.Duration
 	EnableDemoMode            bool
 	TenantKeyEncryptionSecret string
+	TranscriptStorageDir      string
 }
 
 func Load() Config {
@@ -37,6 +38,7 @@ func Load() Config {
 		JWTRefreshTTL:             time.Duration(refreshHours) * time.Hour,
 		EnableDemoMode:            getEnvBool("ENABLE_DEMO_MODE", true),
 		TenantKeyEncryptionSecret: getEnv("TENANT_KEY_ENCRYPTION_SECRET", "0123456789abcdef0123456789abcdef"),
+		TranscriptStorageDir:      getEnv("TRANSCRIPT_STORAGE_DIR", "/var/lib/siakadcore/transcripts"),
 	}
 }
 

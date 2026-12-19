@@ -10,15 +10,18 @@ import (
 )
 
 type User struct {
-	ID             uuid.UUID  `json:"id"`
-	TenantID       uuid.UUID  `json:"tenant_id"`
-	Email          string     `json:"email"`
-	FullName       string     `json:"full_name"`
-	PasswordHash   string     `json:"-"`
-	Role           string     `json:"role"`
-	ProgramStudyID *uuid.UUID `json:"program_study_id,omitempty"`
-	AdvisorID      *uuid.UUID `json:"advisor_id,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
+	ID                  uuid.UUID  `json:"id"`
+	TenantID            uuid.UUID  `json:"tenant_id"`
+	Email               string     `json:"email"`
+	FullName            string     `json:"full_name"`
+	PasswordHash        string     `json:"-"`
+	Role                string     `json:"role"`
+	ProgramStudyID      *uuid.UUID `json:"program_study_id,omitempty"`
+	AdvisorID           *uuid.UUID `json:"advisor_id,omitempty"`
+	NIM                 *string    `json:"nim,omitempty"`
+	CurriculumVersionID *uuid.UUID `json:"curriculum_version_id,omitempty"`
+	LastIPS             *float64   `json:"last_ips,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
 }
 
 type LoginRequest struct {

@@ -1,4 +1,5 @@
 import type {
+  AcademicTerm,
   AuthSession,
   ClassSection,
   CompletedCourse,
@@ -101,6 +102,17 @@ export async function fetchTenantUsers(
   session: AuthSession
 ): Promise<UsersListResponse> {
   return request<UsersListResponse>("/api/v1/users", {}, session);
+}
+
+export async function fetchAcademicTerms(
+  session: AuthSession
+): Promise<AcademicTerm[]> {
+  const res = await request<{ data: AcademicTerm[] }>(
+    "/api/v1/terms",
+    {},
+    session
+  );
+  return res.data;
 }
 
 export async function fetchClasses(
@@ -229,4 +241,22 @@ export async function addPrerequisite(
     session
   );
   return res.data;
+}
+
+export async function deletePrerequisite(
+  session: AuthSession,
+  curriculumId: string,
+  courseId: string,
+  prerequisiteCourseId: string
+): Promise<void> {
+  const qs = `?course_id=${encodeURIComponent(
+    courseId
+  )}&prerequisite_course_id=${encodeURIComponent(prerequisiteCourseId)}`;
+  await request<void>(
+    `/api/v1/curriculums/${curriculumId}/prerequisites${qs}`,
+    {
+      method: "DELETE",
+    },
+    session
+  );
 }

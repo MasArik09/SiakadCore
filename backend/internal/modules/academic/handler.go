@@ -3,11 +3,13 @@ package academic
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 
+	"github.com/siakadcore/backend/internal/platform/auth"
 	"github.com/siakadcore/backend/internal/platform/middleware"
 )
 
@@ -23,6 +25,15 @@ type Handler struct {
 
 func NewHandler(repo *Repository, quotaSyncer QuotaSyncer) *Handler {
 	return &Handler{repo: repo, quotaSyncer: quotaSyncer}
+}
+
+func (h *Handler) ListTerms(c *fiber.Ctx) error {
+	claims := middleware.GetClaims(c)
+	items, err := h.repo.ListTerms(c.UserContext(), claims.TenantID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to list academic terms"})
+	}
+	return c.JSON(fiber.Map{"data": items})
 }
 
 func (h *Handler) ListCurriculums(c *fiber.Ctx) error {
@@ -44,7 +55,11 @@ func (h *Handler) CreateCurriculum(c *fiber.Ctx) error {
 	if req.ProgramStudyID == uuid.Nil || req.Name == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "program_study_id and name are required"})
 	}
-	item, err := h.repo.CreateCurriculum(c.UserContext(), claims.TenantID, req)
+	allowedProdiID, err := scopedProdiID(claims)
+	if err != nil {
+		return writeDomainError(c, err)
+	}
+	item, err := h.repo.CreateCurriculum(c.UserContext(), claims.TenantID, allowedProdiID, req)
 	if err != nil {
 		return writeDomainError(c, err)
 	}
@@ -79,7 +94,11 @@ func (h *Handler) CreateCourse(c *fiber.Ctx) error {
 	if req.CurriculumVersionID == uuid.Nil || req.Code == "" || req.Name == "" || req.Credits <= 0 {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "curriculum_version_id, code, name, and credits > 0 are required"})
 	}
-	item, err := h.repo.CreateCourse(c.UserContext(), claims.TenantID, req)
+	allowedProdiID, err := scopedProdiID(claims)
+	if err != nil {
+		return writeDomainError(c, err)
+	}
+	item, err := h.repo.CreateCourse(c.UserContext(), claims.TenantID, allowedProdiID, req)
 	if err != nil {
 		return writeDomainError(c, err)
 	}
@@ -116,7 +135,11 @@ func (h *Handler) AddPrerequisite(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "min_grade_point must be between 0.00 and 4.00"})
 	}
 
-	item, err := h.repo.AddPrerequisite(c.UserContext(), claims.TenantID, curriculumID, req)
+	allowedProdiID, err := scopedProdiID(claims)
+	if err != nil {
+		return writeDomainError(c, err)
+	}
+	item, err := h.repo.AddPrerequisite(c.UserContext(), claims.TenantID, curriculumID, allowedProdiID, req)
 	if err != nil {
 		return writeDomainError(c, err)
 	}
@@ -125,12 +148,20 @@ func (h *Handler) AddPrerequisite(c *fiber.Ctx) error {
 
 func (h *Handler) DeletePrerequisite(c *fiber.Ctx) error {
 	claims := middleware.GetClaims(c)
+	curriculumID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid curriculum id"})
+	}
 	courseID, err1 := uuid.Parse(c.Query("course_id"))
 	prereqID, err2 := uuid.Parse(c.Query("prerequisite_course_id"))
 	if err1 != nil || err2 != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "valid course_id and prerequisite_course_id query params are required"})
 	}
-	if err := h.repo.DeletePrerequisite(c.UserContext(), claims.TenantID, courseID, prereqID); err != nil {
+	allowedProdiID, err := scopedProdiID(claims)
+	if err != nil {
+		return writeDomainError(c, err)
+	}
+	if err := h.repo.DeletePrerequisite(c.UserContext(), claims.TenantID, curriculumID, courseID, prereqID, allowedProdiID); err != nil {
 		return writeDomainError(c, err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
@@ -170,18 +201,36 @@ func (h *Handler) CreateClass(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "valid day_of_week (1-7) and start_time < end_time are required"})
 	}
 
-	item, err := h.repo.CreateClass(c.UserContext(), claims.TenantID, req)
+	allowedProdiID, err := scopedProdiID(claims)
+	if err != nil {
+		return writeDomainError(c, err)
+	}
+	item, err := h.repo.CreateClass(c.UserContext(), claims.TenantID, allowedProdiID, req)
 	if err != nil {
 		return writeDomainError(c, err)
 	}
 	if h.quotaSyncer != nil {
-		_ = h.quotaSyncer.SetClassQuota(c.UserContext(), claims.TenantID, item.ID, item.RemainingQuota)
+		if syncErr := h.quotaSyncer.SetClassQuota(c.UserContext(), claims.TenantID, item.ID, item.RemainingQuota); syncErr != nil {
+			log.Printf("warn: failed to sync redis quota for class %s: %v", item.ID, syncErr)
+		}
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": item})
 }
 
+func scopedProdiID(claims *auth.Claims) (*uuid.UUID, error) {
+	if !strings.EqualFold(claims.Role, "admin_prodi") {
+		return nil, nil
+	}
+	if claims.ProgramStudyID == nil || *claims.ProgramStudyID == uuid.Nil {
+		return nil, ErrForbiddenProdi
+	}
+	return claims.ProgramStudyID, nil
+}
+
 func writeDomainError(c *fiber.Ctx, err error) error {
 	switch {
+	case errors.Is(err, ErrForbiddenProdi):
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": err.Error()})
 	case errors.Is(err, ErrCyclicPrerequisite), errors.Is(err, ErrSelfPrerequisite):
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
 	case errors.Is(err, ErrConflict):

@@ -25,6 +25,18 @@ export interface User {
   role: UserRole;
   program_study_id?: string | null;
   advisor_id?: string | null;
+  nim?: string | null;
+  curriculum_version_id?: string | null;
+  last_ips?: number | null;
+  created_at: string;
+}
+
+export interface AcademicTerm {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  is_active: boolean;
   created_at: string;
 }
 
@@ -138,6 +150,7 @@ export interface MyEnrollmentsResponse {
     count: number;
     total_credits: number;
     max_credits: number;
+    last_ips?: number | null;
   };
 }
 

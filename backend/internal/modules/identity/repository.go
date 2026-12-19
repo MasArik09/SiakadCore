@@ -25,13 +25,15 @@ func (r *Repository) FindByEmail(ctx context.Context, tenantID uuid.UUID, email 
 	var u User
 	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT id, tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id, created_at
+			SELECT id, tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id,
+			       nim, curriculum_version_id, last_ips::float8, created_at
 			FROM users
 			WHERE lower(email) = lower($1)
 			LIMIT 1
 		`, email).Scan(
 			&u.ID, &u.TenantID, &u.Email, &u.FullName, &u.PasswordHash,
-			&u.Role, &u.ProgramStudyID, &u.AdvisorID, &u.CreatedAt,
+			&u.Role, &u.ProgramStudyID, &u.AdvisorID,
+			&u.NIM, &u.CurriculumVersionID, &u.LastIPS, &u.CreatedAt,
 		)
 	})
 	if err != nil {
@@ -47,13 +49,15 @@ func (r *Repository) FindByID(ctx context.Context, tenantID, userID uuid.UUID) (
 	var u User
 	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT id, tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id, created_at
+			SELECT id, tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id,
+			       nim, curriculum_version_id, last_ips::float8, created_at
 			FROM users
 			WHERE id = $1
 			LIMIT 1
 		`, userID).Scan(
 			&u.ID, &u.TenantID, &u.Email, &u.FullName, &u.PasswordHash,
-			&u.Role, &u.ProgramStudyID, &u.AdvisorID, &u.CreatedAt,
+			&u.Role, &u.ProgramStudyID, &u.AdvisorID,
+			&u.NIM, &u.CurriculumVersionID, &u.LastIPS, &u.CreatedAt,
 		)
 	})
 	if err != nil {
@@ -69,14 +73,16 @@ func (r *Repository) FindFirstByRole(ctx context.Context, tenantID uuid.UUID, ro
 	var u User
 	err := db.WithTenantTx(ctx, r.pool, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT id, tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id, created_at
+			SELECT id, tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id,
+			       nim, curriculum_version_id, last_ips::float8, created_at
 			FROM users
 			WHERE role = $1
 			ORDER BY created_at ASC, email ASC
 			LIMIT 1
 		`, role).Scan(
 			&u.ID, &u.TenantID, &u.Email, &u.FullName, &u.PasswordHash,
-			&u.Role, &u.ProgramStudyID, &u.AdvisorID, &u.CreatedAt,
+			&u.Role, &u.ProgramStudyID, &u.AdvisorID,
+			&u.NIM, &u.CurriculumVersionID, &u.LastIPS, &u.CreatedAt,
 		)
 	})
 	if err != nil {
@@ -99,7 +105,8 @@ func (r *Repository) ListAll(ctx context.Context, tenantID uuid.UUID) ([]User, i
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT id, tenant_id, email, full_name, role, program_study_id, advisor_id, created_at
+			SELECT id, tenant_id, email, full_name, role, program_study_id, advisor_id,
+			       nim, curriculum_version_id, last_ips::float8, created_at
 			FROM users
 			WHERE email NOT LIKE 'loadtest-%'
 			ORDER BY
@@ -123,7 +130,8 @@ func (r *Repository) ListAll(ctx context.Context, tenantID uuid.UUID) ([]User, i
 			var u User
 			if err := rows.Scan(
 				&u.ID, &u.TenantID, &u.Email, &u.FullName,
-				&u.Role, &u.ProgramStudyID, &u.AdvisorID, &u.CreatedAt,
+				&u.Role, &u.ProgramStudyID, &u.AdvisorID,
+				&u.NIM, &u.CurriculumVersionID, &u.LastIPS, &u.CreatedAt,
 			); err != nil {
 				return err
 			}

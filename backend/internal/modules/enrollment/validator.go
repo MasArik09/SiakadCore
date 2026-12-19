@@ -9,6 +9,24 @@ import (
 
 const DefaultMaxCredits = 24
 
+// MaxCreditsForIPS computes the student's dynamic SKS allowance from their previous term IPS (PRD F-2.2).
+// Freshmen without a prior IPS (nil) default to 24 SKS.
+func MaxCreditsForIPS(ips *float64) int {
+	if ips == nil {
+		return DefaultMaxCredits
+	}
+	switch {
+	case *ips >= 3.00:
+		return 24
+	case *ips >= 2.50:
+		return 21
+	case *ips >= 2.00:
+		return 18
+	default:
+		return 15
+	}
+}
+
 type ScheduleSlot struct {
 	ClassSectionID uuid.UUID
 	CourseCode     string

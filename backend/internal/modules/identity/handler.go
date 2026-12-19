@@ -207,13 +207,14 @@ func (h *Handler) ListUsers(c *fiber.Ctx) error {
 
 func (h *Handler) respondWithTokens(c *fiber.Ctx, tInfo tenant.PublicInfo, user User) error {
 	pair, err := h.jwtMgr.GeneratePair(auth.Subject{
-		UserID:     user.ID,
-		TenantID:   tInfo.ID,
-		TenantCode: tInfo.Code,
-		TenantName: tInfo.Name,
-		Role:       user.Role,
-		Email:      user.Email,
-		FullName:   user.FullName,
+		UserID:         user.ID,
+		TenantID:       tInfo.ID,
+		TenantCode:     tInfo.Code,
+		TenantName:     tInfo.Name,
+		Role:           user.Role,
+		ProgramStudyID: user.ProgramStudyID,
+		Email:          user.Email,
+		FullName:       user.FullName,
 	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to issue tokens"})

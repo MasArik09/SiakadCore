@@ -20,7 +20,9 @@ FROM alpine:3.21
 WORKDIR /app
 
 RUN apk add --no-cache ca-certificates tzdata \
-    && addgroup -S siakad && adduser -S siakad -G siakad
+    && addgroup -S siakad && adduser -S siakad -G siakad \
+    && mkdir -p /var/lib/siakadcore/transcripts \
+    && chown -R siakad:siakad /var/lib/siakadcore/transcripts
 
 COPY --from=builder /out/api /usr/local/bin/api
 COPY --from=builder /out/worker /usr/local/bin/worker

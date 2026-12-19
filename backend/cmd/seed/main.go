@@ -30,6 +30,8 @@ type seedUser struct {
 	Role           string
 	ProgramStudyID *uuid.UUID
 	AdvisorEmail   string
+	NIM            *string
+	LastIPS        *float64
 }
 
 type seedCourse struct {
@@ -59,12 +61,17 @@ type seedCampus struct {
 	ProgramStudyID uuid.UUID
 	CurriculumName string
 	TermID         uuid.UUID
+	TermCode       string
+	TermName       string
 	Users          []seedUser
 	Courses        []seedCourse
 	Prerequisites  []seedPrereq
 	Classes        []seedClass
 	Completed      map[string]float64 // course_code -> grade_point for demo mahasiswa
 }
+
+func strPtr(v string) *string    { return &v }
+func floatPtr(v float64) *float64 { return &v }
 
 func main() {
 	cfg := config.Load()
@@ -98,11 +105,13 @@ func main() {
 			ProgramStudyID: ProdiIF,
 			CurriculumName: "Kurikulum 2026 — Teknik Informatika",
 			TermID:         TermA,
+			TermCode:       "2026-GANJIL",
+			TermName:       "Semester Ganjil 2026/2027",
 			Users: []seedUser{
 				{Email: "admin@kampus-a.ac.id", FullName: "Raka Pratama", Role: "admin_kampus"},
 				{Email: "prodi.if@kampus-a.ac.id", FullName: "Dr. Nabila Kusuma", Role: "admin_prodi", ProgramStudyID: &ProdiIF},
 				{Email: "dosen.wali@kampus-a.ac.id", FullName: "Prof. Hendra Wijaya", Role: "dosen", ProgramStudyID: &ProdiIF},
-				{Email: "mahasiswa@kampus-a.ac.id", FullName: "Alya Putri Santoso", Role: "mahasiswa", ProgramStudyID: &ProdiIF, AdvisorEmail: "dosen.wali@kampus-a.ac.id"},
+				{Email: "mahasiswa@kampus-a.ac.id", FullName: "Alya Putri Santoso", Role: "mahasiswa", ProgramStudyID: &ProdiIF, AdvisorEmail: "dosen.wali@kampus-a.ac.id", NIM: strPtr("2026101001"), LastIPS: floatPtr(3.50)},
 			},
 			Courses: []seedCourse{
 				{Code: "IF101", Name: "Algoritma & Pemrograman", Credits: 3},
@@ -134,11 +143,13 @@ func main() {
 			ProgramStudyID: ProdiSI,
 			CurriculumName: "Kurikulum 2026 — Sistem Informasi",
 			TermID:         TermB,
+			TermCode:       "2026-GANJIL",
+			TermName:       "Semester Ganjil 2026/2027",
 			Users: []seedUser{
 				{Email: "admin@kampus-b.ac.id", FullName: "Bima Mahendra", Role: "admin_kampus"},
 				{Email: "prodi.si@kampus-b.ac.id", FullName: "Dr. Sinta Maharani", Role: "admin_prodi", ProgramStudyID: &ProdiSI},
 				{Email: "dosen.wali@kampus-b.ac.id", FullName: "Ir. Dimas Nugroho, M.T.", Role: "dosen", ProgramStudyID: &ProdiSI},
-				{Email: "mahasiswa@kampus-b.ac.id", FullName: "Farhan Akbar Hakim", Role: "mahasiswa", ProgramStudyID: &ProdiSI, AdvisorEmail: "dosen.wali@kampus-b.ac.id"},
+				{Email: "mahasiswa@kampus-b.ac.id", FullName: "Farhan Akbar Hakim", Role: "mahasiswa", ProgramStudyID: &ProdiSI, AdvisorEmail: "dosen.wali@kampus-b.ac.id", NIM: strPtr("2026201001"), LastIPS: floatPtr(3.75)},
 			},
 			Courses: []seedCourse{
 				{Code: "SI101", Name: "Pengantar Sistem Informasi", Credits: 3},
@@ -190,9 +201,19 @@ func main() {
 			}
 		}
 
+		if err := upsertAcademicTerm(ctx, pool, tenantID, campus.TermID, campus.TermCode, campus.TermName); err != nil {
+			log.Fatalf("seed academic term %s: %v", campus.Code, err)
+		}
+
 		curriculumID, err := upsertCurriculum(ctx, pool, tenantID, campus.ProgramStudyID, campus.CurriculumName)
 		if err != nil {
 			log.Fatalf("seed curriculum %s: %v", campus.Code, err)
+		}
+
+		if studentID != uuid.Nil {
+			if _, err := pool.Exec(ctx, `UPDATE users SET curriculum_version_id = $1 WHERE id = $2`, curriculumID, studentID); err != nil {
+				log.Fatalf("bind student curriculum %s: %v", campus.Code, err)
+			}
 		}
 
 		courseIDs := make(map[string]uuid.UUID, len(campus.Courses))
@@ -259,16 +280,28 @@ func upsertTenant(ctx context.Context, pool *pgxpool.Pool, code, name, encSecret
 func upsertUser(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, u seedUser, passwordHash string, advisorID *uuid.UUID) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := pool.QueryRow(ctx, `
-		INSERT INTO users (tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO users (tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id, nim, last_ips)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (tenant_id, email) DO UPDATE
 		SET full_name = EXCLUDED.full_name,
 		    role = EXCLUDED.role,
 		    program_study_id = EXCLUDED.program_study_id,
-		    advisor_id = EXCLUDED.advisor_id
+		    advisor_id = EXCLUDED.advisor_id,
+		    nim = EXCLUDED.nim,
+		    last_ips = EXCLUDED.last_ips
 		RETURNING id
-	`, tenantID, u.Email, u.FullName, passwordHash, u.Role, u.ProgramStudyID, advisorID).Scan(&id)
+	`, tenantID, u.Email, u.FullName, passwordHash, u.Role, u.ProgramStudyID, advisorID, u.NIM, u.LastIPS).Scan(&id)
 	return id, err
+}
+
+func upsertAcademicTerm(ctx context.Context, pool *pgxpool.Pool, tenantID, termID uuid.UUID, code, name string) error {
+	_, err := pool.Exec(ctx, `
+		INSERT INTO academic_terms (id, tenant_id, code, name, is_active)
+		VALUES ($1, $2, $3, $4, TRUE)
+		ON CONFLICT (tenant_id, code) DO UPDATE
+		SET name = EXCLUDED.name, is_active = TRUE
+	`, termID, tenantID, code, name)
+	return err
 }
 
 func upsertCurriculum(ctx context.Context, pool *pgxpool.Pool, tenantID, prodiID uuid.UUID, name string) (uuid.UUID, error) {

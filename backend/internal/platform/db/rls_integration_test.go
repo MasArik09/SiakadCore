@@ -236,6 +236,51 @@ func TestRLSTenantIsolation(t *testing.T) {
 		}
 	})
 
+	t.Run("academic_terms table is strictly isolated per tenant", func(t *testing.T) {
+		termA := uuid.New()
+		termB := uuid.New()
+		_, err := adminPool.Exec(ctx, `
+			INSERT INTO academic_terms (id, tenant_id, code, name, is_active)
+			VALUES
+				($1, $2, 'RLS-2026A', 'Term Test A', TRUE),
+				($3, $4, 'RLS-2026B', 'Term Test B', TRUE)
+		`, termA, tenantA, termB, tenantB)
+		if err != nil {
+			t.Fatalf("seed test academic_terms: %v", err)
+		}
+
+		var unsetCount int
+		if err := appPool.QueryRow(ctx, `SELECT count(*) FROM academic_terms`).Scan(&unsetCount); err != nil {
+			t.Fatalf("query academic_terms without tenant context: %v", err)
+		}
+		if unsetCount != 0 {
+			t.Fatalf("expected 0 academic_terms without tenant context, got %d", unsetCount)
+		}
+
+		var codes []string
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT code FROM academic_terms`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var code string
+				if err := rows.Scan(&code); err != nil {
+					return err
+				}
+				codes = append(codes, code)
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			t.Fatalf("WithTenantTx(A) academic_terms: %v", err)
+		}
+		if len(codes) != 1 || codes[0] != "RLS-2026A" {
+			t.Fatalf("expected only [RLS-2026A], got %v", codes)
+		}
+	})
+
 	t.Run("nil tenant ID is rejected", func(t *testing.T) {
 		err := db.WithTenantTx(ctx, appPool, uuid.Nil, func(tx pgx.Tx) error {
 			return nil

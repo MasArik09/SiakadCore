@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -137,9 +138,15 @@ func (s *Service) SubmitKRS(ctx context.Context, tenantID, studentID uuid.UUID, 
 			})
 		}
 
-		if existingCredits+requestedCredits > DefaultMaxCredits {
+		var lastIPS *float64
+		if err := tx.QueryRow(ctx, `SELECT last_ips::float8 FROM users WHERE id = $1`, studentID).Scan(&lastIPS); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		maxCredits := MaxCreditsForIPS(lastIPS)
+
+		if existingCredits+requestedCredits > maxCredits {
 			return &ValidationError{
-				Message: fmt.Sprintf("credit limit exceeded: %d existing + %d requested > %d max SKS", existingCredits, requestedCredits, DefaultMaxCredits),
+				Message: fmt.Sprintf("credit limit exceeded: %d existing + %d requested > %d max SKS", existingCredits, requestedCredits, maxCredits),
 			}
 		}
 
@@ -284,6 +291,18 @@ func (s *Service) ListMyEnrollments(ctx context.Context, tenantID, studentID uui
 	return items, err
 }
 
+func (s *Service) GetStudentCreditAllowance(ctx context.Context, tenantID, studentID uuid.UUID) (int, *float64, error) {
+	var lastIPS *float64
+	err := db.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT last_ips::float8 FROM users WHERE id = $1`, studentID).Scan(&lastIPS)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return MaxCreditsForIPS(lastIPS), lastIPS, err
+}
+
 func (s *Service) ListCompletedCourses(ctx context.Context, tenantID, studentID uuid.UUID) ([]CompletedCourse, error) {
 	items := []CompletedCourse{}
 	err := db.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
@@ -343,6 +362,7 @@ func (s *Service) ApproveOrDrop(ctx context.Context, tenantID, advisorID, enroll
 	}
 
 	var releasedSectionID uuid.UUID
+	var syncedRemaining int
 	err := db.WithTenantTx(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		var currentStatus string
 		var classSectionID uuid.UUID
@@ -374,11 +394,12 @@ func (s *Service) ApproveOrDrop(ctx context.Context, tenantID, advisorID, enroll
 		}
 
 		if nextStatus == "DROPPED" && currentStatus != "DROPPED" {
-			if _, err := tx.Exec(ctx, `
+			if err := tx.QueryRow(ctx, `
 				UPDATE class_sections
 				SET enrolled_count = GREATEST(enrolled_count - 1, 0)
 				WHERE id = $1
-			`, classSectionID); err != nil {
+				RETURNING (quota - enrolled_count)
+			`, classSectionID).Scan(&syncedRemaining); err != nil {
 				return err
 			}
 			releasedSectionID = classSectionID
@@ -390,7 +411,9 @@ func (s *Service) ApproveOrDrop(ctx context.Context, tenantID, advisorID, enroll
 	}
 
 	if releasedSectionID != uuid.Nil {
-		_ = s.quota.Increment(ctx, tenantID, releasedSectionID)
+		if syncErr := s.quota.SetClassQuota(ctx, tenantID, releasedSectionID, syncedRemaining); syncErr != nil {
+			log.Printf("warn: failed to resync redis quota after drop for class %s: %v", releasedSectionID, syncErr)
+		}
 	}
 
 	list, err := s.listEnrollmentsByIDs(ctx, tenantID, []uuid.UUID{enrollmentID})
