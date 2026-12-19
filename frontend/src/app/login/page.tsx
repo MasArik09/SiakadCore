@@ -109,44 +109,43 @@ export default function LoginPage() {
 
   return (
     <main className="min-h-screen bg-[#f4f6fa]">
-      <div className="mx-auto grid min-h-screen max-w-[1440px] grid-cols-1 lg:grid-cols-12">
-        {/* Left Brand & Standard Sign-In Column */}
-        <section className="relative flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#0b1930] via-[#122647] to-[#1a3663] px-6 py-8 text-white sm:px-10 lg:col-span-5 lg:py-10">
+      <div className="grid min-h-screen w-full grid-cols-1 lg:grid-cols-12">
+        {/* Left Brand & Standard Sign-In Column (Full-Bleed) */}
+        <section className="relative flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#0b1930] via-[#122647] to-[#1a3663] px-6 py-8 text-white sm:px-10 lg:col-span-5 lg:px-12 lg:py-10">
           <div className="bg-academic-grid pointer-events-none absolute inset-0 opacity-60" />
 
-          <div className="relative z-10">
-            {/* Brand Header */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/12 ring-1 ring-white/20 backdrop-blur-xs">
-                  <GraduationCap className="h-6 w-6 text-white" />
-                </div>
-                <div>
-                  <p className="text-lg font-bold tracking-tight">SiakadCore</p>
-                  <p className="text-xs text-indigo-200/80">
-                    Multi-Tenant Academic ERP
-                  </p>
-                </div>
+          {/* Top Brand Header */}
+          <div className="relative z-10 mx-auto flex w-full max-w-md items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/12 ring-1 ring-white/20 backdrop-blur-xs">
+                <GraduationCap className="h-6 w-6 text-white" />
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                RLS Enforced
-              </span>
+              <div>
+                <p className="text-lg font-bold tracking-tight">SiakadCore</p>
+                <p className="text-xs text-indigo-200/80">
+                  Multi-Tenant Academic ERP
+                </p>
+              </div>
             </div>
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              RLS Enforced
+            </span>
+          </div>
 
-            <div className="mt-8">
-              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-                Satu Platform, Banyak Kampus, Nol Kebocoran Data.
-              </h1>
-              <p className="mt-2.5 text-sm leading-relaxed text-indigo-100/80">
-                Dirancang dengan isolasi PostgreSQL Row-Level Security, mesin
-                KRS tahan lonjakan trafik, dan validasi kurikulum berbasis graf
-                asiklik.
-              </p>
-            </div>
+          {/* Vertically Centered Headline + Login Card */}
+          <div className="relative z-10 mx-auto my-auto w-full max-w-md py-8">
+            <h1 className="text-balance text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-3xl">
+              Satu Platform, Banyak Kampus, Nol Kebocoran Data.
+            </h1>
+            <p className="mt-2.5 text-sm leading-relaxed text-indigo-100/80">
+              Dirancang dengan isolasi PostgreSQL Row-Level Security, mesin KRS
+              tahan lonjakan trafik, dan validasi kurikulum berbasis graf
+              asiklik.
+            </p>
 
             {/* Clean Login Card */}
-            <div className="mt-7 rounded-2xl border border-white/15 bg-white p-6 text-slate-900 shadow-2xl shadow-slate-950/30">
+            <div className="mt-6 rounded-2xl border border-white/15 bg-white p-6 text-slate-900 shadow-2xl shadow-slate-950/30">
               <h2 className="text-base font-bold text-slate-900">
                 Masuk dengan Kredensial
               </h2>
@@ -274,7 +273,7 @@ export default function LoginPage() {
           </div>
 
           {/* Engineering Trust Footer */}
-          <div className="relative z-10 mt-8 grid grid-cols-3 gap-2.5 border-t border-white/10 pt-5 text-[11px] text-indigo-100/80">
+          <div className="relative z-10 mx-auto grid w-full max-w-md grid-cols-3 gap-2.5 border-t border-white/10 pt-5 text-[11px] text-indigo-100/80">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>FORCE RLS</span>
