@@ -1,4 +1,4 @@
-import type { EnrollmentStatus, UserRole } from "./types";
+import type { EnrollmentStatus, InvoiceStatus, UserRole } from "./types";
 
 export interface CampusTheme {
   badge: string;
@@ -192,4 +192,51 @@ export function schedulesOverlap(
 ): boolean {
   if (a.day_of_week !== b.day_of_week) return false;
   return a.start_time < b.end_time && b.start_time < a.end_time;
+}
+
+export function formatRupiah(amount: number): string {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
+export function formatInvoiceStatus(status: InvoiceStatus): {
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+} {
+  switch (status) {
+    case "PAID":
+      return {
+        label: "Lunas",
+        badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+        dotClass: "bg-emerald-500",
+      };
+    case "EXPIRED":
+      return {
+        label: "Kedaluwarsa",
+        badgeClass: "bg-rose-50 text-rose-700 border-rose-200/80",
+        dotClass: "bg-rose-500",
+      };
+    case "LATE_PAYMENT_REVIEW":
+      return {
+        label: "Tinjauan Bayar Terlambat",
+        badgeClass: "bg-violet-50 text-violet-700 border-violet-200/80",
+        dotClass: "bg-violet-500",
+      };
+    case "CANCELLED":
+      return {
+        label: "Dibatalkan",
+        badgeClass: "bg-slate-100 text-slate-600 border-slate-200",
+        dotClass: "bg-slate-400",
+      };
+    default:
+      return {
+        label: "Belum Lunas",
+        badgeClass: "bg-amber-50 text-amber-800 border-amber-200/80",
+        dotClass: "bg-amber-500",
+      };
+  }
 }

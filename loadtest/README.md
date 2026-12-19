@@ -10,6 +10,10 @@ Direktori ini menyimpan skrip uji beban konkurensi tinggi SiakadCore berbasis Gr
   make loadtest
   ```
 
-## 2. `webhook_idempotency.js` (Fase 3 — Terjadwal)
+## 2. `webhook_idempotency.js` (Fase 3 — Aktif)
 - **Skenario**: 100 VU mengirim *webhook* pembayaran duplikat (HMAC-SHA256 valid + `provider_tx_id` identik) secara serentak + 20 VU mengirim *signature* palsu.
-- **Kriteria Lulus**: tepat `1` baris `CREDIT` tersimpan di `ledger_entries` (`0` *double-credit*) dan `20` HTTP `401 Unauthorized`.
+- **Kriteria Lulus**: tepat `100` HTTP `200` (`1` diproses + `99` idempoten), tepat `1` baris `CREDIT` tersimpan di `ledger_entries` (`0` *double-credit*), `20` HTTP `401 Unauthorized`, dan `0` HTTP `5xx`.
+- **Cara Menjalankan**:
+  ```bash
+  make loadtest-webhook
+  ```

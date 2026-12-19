@@ -20,6 +20,13 @@ type Config struct {
 	EnableDemoMode            bool
 	TenantKeyEncryptionSecret string
 	TranscriptStorageDir      string
+	PaymentWebhookSecret      string
+	PaymentProvider           string
+	PayMockBaseURL            string
+	PayMockSecretKey          string
+	PayMockWebhookSecret      string
+	PayMockDefaultChannel     string
+	AppPublicURL              string
 }
 
 func Load() Config {
@@ -39,6 +46,13 @@ func Load() Config {
 		EnableDemoMode:            getEnvBool("ENABLE_DEMO_MODE", true),
 		TenantKeyEncryptionSecret: getEnv("TENANT_KEY_ENCRYPTION_SECRET", "0123456789abcdef0123456789abcdef"),
 		TranscriptStorageDir:      getEnv("TRANSCRIPT_STORAGE_DIR", "/var/lib/siakadcore/transcripts"),
+		PaymentWebhookSecret:      getEnv("PAYMENT_WEBHOOK_SECRET", "siakadcore-dev-webhook-hmac-secret-change-me"),
+		PaymentProvider:           getEnv("PAYMENT_PROVIDER", "mock"),
+		PayMockBaseURL:            getEnv("PAYMOCK_BASE_URL", "http://host.docker.internal:4050"),
+		PayMockSecretKey:          getEnv("PAYMOCK_SECRET_KEY", "sk_test_demo_paymock_001"),
+		PayMockWebhookSecret:      getEnv("PAYMOCK_WEBHOOK_SECRET", "whsec_demo_paymock_001"),
+		PayMockDefaultChannel:     getEnv("PAYMOCK_DEFAULT_CHANNEL", "BCA_VA"),
+		AppPublicURL:              getEnv("APP_PUBLIC_URL", "http://localhost:3000"),
 	}
 }
 

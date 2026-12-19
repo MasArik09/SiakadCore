@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
 	"github.com/siakadcore/backend/internal/modules/academic"
+	"github.com/siakadcore/backend/internal/modules/billing"
 	"github.com/siakadcore/backend/internal/modules/enrollment"
 	"github.com/siakadcore/backend/internal/modules/identity"
 	"github.com/siakadcore/backend/internal/modules/tenant"
@@ -59,8 +61,26 @@ func main() {
 	identityRepo := identity.NewRepository(pool)
 	identityHandler := identity.NewHandler(identityRepo, tenantRepo, jwtMgr, cfg.EnableDemoMode)
 
+	mockProvider := billing.NewMockPaymentProvider(cfg.PaymentWebhookSecret)
+	payMockProvider := billing.NewPayMockProvider(billing.PayMockConfig{
+		BaseURL:        cfg.PayMockBaseURL,
+		SecretKey:      cfg.PayMockSecretKey,
+		WebhookSecret:  cfg.PayMockWebhookSecret,
+		DefaultChannel: cfg.PayMockDefaultChannel,
+		AppPublicURL:   cfg.AppPublicURL,
+	})
+	var activeProvider billing.PaymentProvider = mockProvider
+	if strings.EqualFold(cfg.PaymentProvider, "paymock") {
+		activeProvider = payMockProvider
+		log.Printf("billing payment provider: PayMock Studio (%s)", cfg.PayMockBaseURL)
+	} else {
+		log.Printf("billing payment provider: internal MockPaymentProvider")
+	}
+	billingService := billing.NewService(pool, activeProvider, mockProvider, payMockProvider, cfg.EnableDemoMode)
+	billingHandler := billing.NewHandler(billingService)
+
 	quotaGatekeeper := enrollment.NewQuotaGatekeeper(redisClient)
-	enrollmentService := enrollment.NewService(pool, quotaGatekeeper)
+	enrollmentService := enrollment.NewService(pool, quotaGatekeeper, billingService)
 	enrollmentHandler := enrollment.NewHandler(enrollmentService)
 
 	academicRepo := academic.NewRepository(pool)
@@ -134,6 +154,10 @@ func main() {
 	authGroup.Post("/demo-switch", identityHandler.DemoSwitch)
 	authGroup.Get("/me", middleware.RequireAuth(jwtMgr), identityHandler.Me)
 
+	// Public Payment Gateway Webhooks (no JWT; verified strictly via HMAC-SHA256)
+	v1.Post("/webhooks/payment", billingHandler.HandlePaymentWebhook)
+	v1.Post("/webhooks/paymock", billingHandler.HandlePayMockWebhook)
+
 	protected := v1.Group("", middleware.RequireAuth(jwtMgr))
 	protected.Get("/tenants/current", tenantHandler.GetCurrent)
 	protected.Get("/users", identityHandler.ListUsers)
@@ -161,6 +185,13 @@ func main() {
 	protected.Get("/krs/advisees", advisorOnly, enrollmentHandler.ListAdvisees)
 	protected.Patch("/krs/:id/approve", advisorOnly, enrollmentHandler.Approve)
 	protected.Post("/krs/sync-quotas", adminOnly, enrollmentHandler.SyncQuotas)
+
+	// Immutable Tuition Billing & Payment Simulator (Fase 3)
+	protected.Get("/invoices/my", studentOnly, billingHandler.ListMyInvoices)
+	protected.Get("/invoices", adminOnly, billingHandler.ListTenantInvoices)
+	protected.Post("/invoices", adminOnly, billingHandler.CreateInvoice)
+	protected.Get("/invoices/:id/ledger", billingHandler.ListInvoiceLedger)
+	protected.Post("/simulator/payment-actions", billingHandler.RunSimulator)
 
 	addr := ":" + cfg.APIPort
 	go func() {

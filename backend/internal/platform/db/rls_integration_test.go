@@ -281,6 +281,109 @@ func TestRLSTenantIsolation(t *testing.T) {
 		}
 	})
 
+	t.Run("billing invoices RLS and ledger_entries database immutability", func(t *testing.T) {
+		termA := uuid.New()
+		termB := uuid.New()
+		invA := uuid.New()
+		invB := uuid.New()
+		_, err := adminPool.Exec(ctx, `
+			INSERT INTO academic_terms (id, tenant_id, code, name, is_active)
+			VALUES
+				($1, $2, 'BILL-2026A', 'Bill Term A', FALSE),
+				($3, $4, 'BILL-2026B', 'Bill Term B', FALSE)
+		`, termA, tenantA, termB, tenantB)
+		if err != nil {
+			t.Fatalf("seed billing terms: %v", err)
+		}
+
+		_, err = adminPool.Exec(ctx, `
+			INSERT INTO invoices (id, tenant_id, student_id, term_id, total_amount, status, provider_va_number, expires_at)
+			VALUES
+				($1, $2, $3, $4, 4500000, 'UNPAID', '8808000000000001', NOW() + INTERVAL '24 hours'),
+				($5, $6, $7, $8, 5250000, 'UNPAID', '8808000000000002', NOW() + INTERVAL '24 hours')
+		`, invA, tenantA, userA2, termA, invB, tenantB, userB1, termB)
+		if err != nil {
+			t.Fatalf("seed billing invoices: %v", err)
+		}
+
+		// 1. RLS isolates invoices across tenants without WHERE tenant_id.
+		var gotInvoiceIDs []uuid.UUID
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT id FROM invoices`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id uuid.UUID
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+				gotInvoiceIDs = append(gotInvoiceIDs, id)
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			t.Fatalf("WithTenantTx(A) invoices: %v", err)
+		}
+		if len(gotInvoiceIDs) != 1 || gotInvoiceIDs[0] != invA {
+			t.Fatalf("expected only invoice %s for tenant A, got %v", invA, gotInvoiceIDs)
+		}
+
+		// 2. siakad_app_user must be denied UPDATE and DELETE on ledger_entries (GRANT SELECT, INSERT only).
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			_, execErr := tx.Exec(ctx, `UPDATE ledger_entries SET amount = 1 WHERE invoice_id = $1`, invA)
+			return execErr
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatalf("expected SQLSTATE 42501 on app UPDATE ledger_entries, got: %v", err)
+		}
+
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			_, execErr := tx.Exec(ctx, `DELETE FROM ledger_entries WHERE invoice_id = $1`, invA)
+			return execErr
+		})
+		pgErr = nil
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatalf("expected SQLSTATE 42501 on app DELETE ledger_entries, got: %v", err)
+		}
+
+		// 3. Even superuser UPDATE/DELETE on ledger_entries is blocked by prevent_append_only_mutation() trigger.
+		tx, err := adminPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("admin begin tx: %v", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		var entryID uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO ledger_entries (tenant_id, invoice_id, student_id, entry_type, amount, description)
+			VALUES ($1, $2, $3, 'DEBIT', 4500000, 'Immutability test')
+			RETURNING id
+		`, tenantA, invA, userA2).Scan(&entryID); err != nil {
+			t.Fatalf("admin insert ledger entry: %v", err)
+		}
+
+		if _, err := tx.Exec(ctx, `SAVEPOINT before_update`); err != nil {
+			t.Fatalf("savepoint: %v", err)
+		}
+		_, err = tx.Exec(ctx, `UPDATE ledger_entries SET amount = 999 WHERE id = $1`, entryID)
+		pgErr = nil
+		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
+			t.Fatalf("expected trigger SQLSTATE 55000 on admin UPDATE ledger_entries, got: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT before_update`); err != nil {
+			t.Fatalf("rollback savepoint: %v", err)
+		}
+
+		_, err = tx.Exec(ctx, `DELETE FROM ledger_entries WHERE id = $1`, entryID)
+		pgErr = nil
+		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
+			t.Fatalf("expected trigger SQLSTATE 55000 on admin DELETE ledger_entries, got: %v", err)
+		}
+	})
+
 	t.Run("nil tenant ID is rejected", func(t *testing.T) {
 		err := db.WithTenantTx(ctx, appPool, uuid.Nil, func(tx pgx.Tx) error {
 			return nil

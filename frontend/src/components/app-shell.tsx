@@ -61,10 +61,15 @@ const navItems: NavItem[] = [
     icon: BookOpen,
     primaryRoles: ["admin_prodi", "admin_kampus"],
   },
+  {
+    href: "/billing",
+    label: "Tagihan UKT",
+    icon: CreditCard,
+    primaryRoles: ["mahasiswa", "admin_kampus"],
+  },
 ];
 
 const upcomingModules = [
-  { name: "Tagihan UKT & Ledger", phase: "Fase 3", icon: CreditCard },
   { name: "Nilai & Transkrip QR", phase: "Fase 4", icon: FileCheck2 },
 ];
 

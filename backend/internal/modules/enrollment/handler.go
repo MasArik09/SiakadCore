@@ -126,6 +126,11 @@ func writeEnrollmentError(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, ErrEmptySelection), errors.Is(err, ErrInvalidStatus), errors.Is(err, ErrMixedTerms):
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	case errors.Is(err, ErrTuitionUnpaid):
+		return c.Status(fiber.StatusPaymentRequired).JSON(fiber.Map{
+			"error": err.Error(),
+			"code":  "UKT_UNPAID",
+		})
 	case errors.Is(err, ErrNotAdvisor):
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": err.Error()})
 	case errors.Is(err, ErrClassNotFound), errors.Is(err, ErrEnrollmentNotFound):

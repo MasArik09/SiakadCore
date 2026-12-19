@@ -3,14 +3,20 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/hibiken/asynq"
 
+	"github.com/siakadcore/backend/internal/modules/billing"
+	"github.com/siakadcore/backend/internal/modules/tenant"
 	"github.com/siakadcore/backend/internal/platform/config"
 	"github.com/siakadcore/backend/internal/platform/db"
 )
 
-const taskTypePing = "system:ping"
+const (
+	taskTypePing                = "system:ping"
+	taskTypeExpireOverdueUKT    = "billing:expire_invoices"
+)
 
 func main() {
 	cfg := config.Load()
@@ -28,8 +34,14 @@ func main() {
 	}
 	log.Printf("worker connected to postgres as non-superuser role %q (RLS enforced)", roleName)
 
+	tenantRepo := tenant.NewRepository(pool)
+	mockProvider := billing.NewMockPaymentProvider(cfg.PaymentWebhookSecret)
+	billingService := billing.NewService(pool, mockProvider, mockProvider, nil, false)
+
+	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr}
+
 	srv := asynq.NewServer(
-		asynq.RedisClientOpt{Addr: cfg.RedisAddr},
+		redisOpt,
 		asynq.Config{
 			Concurrency: 10,
 			Queues: map[string]int{
@@ -45,8 +57,42 @@ func main() {
 		log.Printf("processed %s task (payload=%s)", taskTypePing, string(t.Payload()))
 		return nil
 	})
-	// Fase 3: invoice expiry cron handler
+
+	// Fase 3: RLS-safe per-tenant cron handler for expiring overdue UNPAID invoices.
+	mux.HandleFunc(taskTypeExpireOverdueUKT, func(ctx context.Context, _ *asynq.Task) error {
+		tenants, err := tenantRepo.ListActive(ctx)
+		if err != nil {
+			return err
+		}
+		totalExpired := 0
+		for _, tInfo := range tenants {
+			n, expErr := billingService.ExpireOverdueInvoicesForTenant(ctx, tInfo.ID)
+			if expErr != nil {
+				log.Printf("warn: expire overdue invoices for tenant %s: %v", tInfo.Code, expErr)
+				continue
+			}
+			totalExpired += n
+		}
+		if totalExpired > 0 {
+			log.Printf("billing cron: marked %d overdue invoice(s) as EXPIRED across %d tenant(s)", totalExpired, len(tenants))
+		}
+		return nil
+	})
 	// Fase 4: Ed25519 transcript PDF generation handler
+
+	scheduler := asynq.NewScheduler(redisOpt, &asynq.SchedulerOpts{
+		Location: time.UTC,
+	})
+	if _, err := scheduler.Register("* * * * *", asynq.NewTask(taskTypeExpireOverdueUKT, nil), asynq.Queue("default")); err != nil {
+		log.Fatalf("failed to register invoice expiry cron: %v", err)
+	}
+	go func() {
+		log.Printf("SiakadCore Asynq scheduler started (cron: %s every minute)", taskTypeExpireOverdueUKT)
+		if err := scheduler.Run(); err != nil {
+			log.Printf("asynq scheduler stopped: %v", err)
+		}
+	}()
+	defer scheduler.Shutdown()
 
 	log.Printf("SiakadCore Asynq worker listening on redis %s", cfg.RedisAddr)
 	if err := srv.Run(mux); err != nil {

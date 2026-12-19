@@ -79,26 +79,26 @@
 
 ### 3.1 Append-Only Ledger & PaymentProvider Adapter
 
-* [ ] Buat migrasi SQL (`000004`) untuk tabel `invoices` (dengan kolom `version` dan `UNIQUE (tenant_id, student_id, term_id)`) dan `ledger_entries` (dengan *partial unique index* pada `(tenant_id, provider_tx_id)`).
-* [ ] Tegakkan *database-level immutability* pada `ledger_entries`: `GRANT SELECT, INSERT` saja ke `siakad_app_user` (tanpa `UPDATE`/`DELETE`) + trigger `prevent_append_only_mutation()`.
-* [ ] Definisikan antarmuka `PaymentProvider` (`CreateInvoice`, `VerifyWebhook`) di modul `billing` dengan payload *webhook* bertanda tangan HMAC-SHA256 yang memuat `tenant_id` (RLS-safe tanpa JWT).
-* [ ] Implementasikan *adapter* `MockPaymentProvider` (menghasilkan nomor VA tiruan dan menandatangani *payload* dengan HMAC-SHA256).
-* [ ] Implementasikan `POST /api/v1/invoices` & `GET /api/v1/invoices/my` untuk menerbitkan tagihan UKT sekaligus menulis baris `DEBIT` di `ledger_entries` dan menghitung saldo via agregasi buku besar.
+* [x] Buat migrasi SQL (`000004`) untuk tabel `invoices` (dengan kolom `version` dan `UNIQUE (tenant_id, student_id, term_id)`) dan `ledger_entries` (dengan *partial unique index* pada `(tenant_id, provider_tx_id)`).
+* [x] Tegakkan *database-level immutability* pada `ledger_entries`: `REVOKE UPDATE, DELETE, TRUNCATE` + `GRANT SELECT, INSERT` saja ke `siakad_app_user` + trigger `prevent_append_only_mutation()`.
+* [x] Definisikan antarmuka `PaymentProvider` (`CreateInvoice`, `VerifyWebhook`) di modul `billing` dengan payload *webhook* bertanda tangan HMAC-SHA256 yang memuat `tenant_id` (RLS-safe tanpa JWT).
+* [x] Implementasikan *adapter* `MockPaymentProvider` (menghasilkan nomor VA tiruan dan menandatangani *payload* dengan HMAC-SHA256).
+* [x] Implementasikan `POST /api/v1/invoices` & `GET /api/v1/invoices/my` untuk menerbitkan tagihan UKT sekaligus menulis baris `DEBIT` di `ledger_entries` dan menghitung saldo via agregasi buku besar.
 
 ### 3.2 Idempotensi Webhook, CAS Retry Loop & Integrasi KRS
 
-* [ ] Implementasikan `POST /api/v1/webhooks/payment`: verifikasi tanda tangan HMAC-SHA256, resolusi `tenant_id` ke `WithTenantTx`, cek idempotensi via `provider_tx_id`, dan catat baris `CREDIT` di `ledger_entries`.
-* [ ] Implementasikan *cron job* di `Asynq` Worker (iterasi `list_active_tenants()` -> `WithTenantTx` per tenant) untuk mengubah tagihan `UNPAID` melewati `expires_at` menjadi `EXPIRED`.
-* [ ] Implementasikan *Optimistic CAS Retry Loop* (`version`) untuk menangani *race condition* (Expiry vs Payment): jika *webhook* sah masuk saat atau tepat setelah tagihan menjadi `EXPIRED`, arahkan status ke `LATE_PAYMENT_REVIEW` sambil tetap mencatat `CREDIT`.
-* [ ] Hubungkan validasi status lunas UKT (`PAID` pada `term_id` target) dari modul `billing` ke validasi pra-kunci di modul `enrollment` (`SubmitKRS`).
-* [ ] Perbarui `cmd/seed` (tagihan UKT semester aktif Mahasiswa demo diawali **`UNPAID`**) dan `cmd/seed-loadtest` (500 akun sintetis otomatis di-seed invoice **`PAID`** + `DEBIT`/`CREDIT` agar `krs_race.js` tetap lulus 40/460).
+* [x] Implementasikan `POST /api/v1/webhooks/payment`: verifikasi tanda tangan HMAC-SHA256, resolusi `tenant_id` ke `WithTenantTx`, cek idempotensi via `provider_tx_id`, dan catat baris `CREDIT` di `ledger_entries`.
+* [x] Implementasikan *cron job* di `Asynq` Worker (iterasi `list_active_tenants()` -> `WithTenantTx` per tenant) untuk mengubah tagihan `UNPAID` melewati `expires_at` menjadi `EXPIRED`.
+* [x] Implementasikan *Optimistic CAS Retry Loop* (`version`) untuk menangani *race condition* (Expiry vs Payment): jika *webhook* sah masuk saat atau tepat setelah tagihan menjadi `EXPIRED`, arahkan status ke `LATE_PAYMENT_REVIEW` sambil tetap mencatat `CREDIT`.
+* [x] Hubungkan validasi status lunas UKT (`PAID` pada `term_id` target) dari modul `billing` ke validasi pra-kunci di modul `enrollment` (`SubmitKRS`).
+* [x] Perbarui `cmd/seed` (tagihan UKT semester aktif Mahasiswa demo diawali **`UNPAID`**) dan `cmd/seed-loadtest` (500 akun sintetis otomatis di-seed invoice **`PAID`** + `DEBIT`/`CREDIT` agar `krs_race.js` tetap lulus 40/460).
 
 ### 3.3 Panel Simulator Payment Gateway, Frontend & k6 Webhook Loadtest
 
-* [ ] Implementasikan `POST /api/v1/simulator/payment-actions` untuk memicu 5 skenario uji: Bayar Sukses, Kirim 5 Webhook Duplikat Serentak, Simulasi Bayar Setelah Expired, Kirim Signature Palsu, dan Reset/Terbitkan Tagihan `UNPAID` untuk demo ulang.
-* [ ] Bangun antarmuka halaman Tagihan UKT Mahasiswa (`/billing`) dan **Panel Simulator Payment Gateway** di Next.js.
-* [ ] Tulis skrip `loadtest/webhook_idempotency.js` + target `make loadtest-webhook` (100 VU mengirim *webhook* duplikat serentak + 20 VU *signature* palsu) dan verifikasi tepat 1 baris `CREDIT`, 0 *double-credit*, dan 20 `401`.
-* [ ] Jalankan ulang `make loadtest` (`krs_race.js`) untuk memastikan tidak ada regresi setelah integrasi syarat UKT lunas.
+* [x] Implementasikan `POST /api/v1/simulator/payment-actions` untuk memicu 5 skenario uji: Bayar Sukses, Kirim 5 Webhook Duplikat Serentak, Simulasi Bayar Setelah Expired, Kirim Signature Palsu, dan Reset/Terbitkan Tagihan `UNPAID` untuk demo ulang.
+* [x] Bangun antarmuka halaman Tagihan UKT Mahasiswa (`/billing`) dan **Panel Simulator Payment Gateway** di Next.js.
+* [x] Tulis skrip `loadtest/webhook_idempotency.js` + target `make loadtest-webhook` (100 VU mengirim *webhook* duplikat serentak + 20 VU *signature* palsu) dan verifikasi tepat 1 baris `CREDIT`, 0 *double-credit*, dan 20 `401`.
+* [x] Jalankan ulang `make loadtest` (`krs_race.js`) untuk memastikan tidak ada regresi setelah integrasi syarat UKT lunas.
 
 **Definition of Done (DoD) Fase 3:** 100 *webhook* duplikat serentak (k6) dan 5x duplikat (UI) hanya menghasilkan tepat 1 baris `CREDIT`, `UPDATE`/`DELETE` pada `ledger_entries` ditolak PostgreSQL, tanda tangan palsu ditolak (`401`), mahasiswa demo (`UNPAID`) ditolak saat submit KRS lalu lolos setelah bayar via Simulator, dan `krs_race.js` tetap lulus 40/460.
 

@@ -1,14 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowRight,
   BookCheck,
   CalendarDays,
   Check,
   CheckCircle2,
   Clock,
+  CreditCard,
   FlaskConical,
   GraduationCap,
   Layers,
@@ -69,6 +72,7 @@ function KRSContent({ session }: { session: AuthSession }) {
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
+    isUnpaidUKT?: boolean;
   } | null>(null);
 
   const termsQuery = useQuery({
@@ -201,12 +205,14 @@ function KRSContent({ session }: { session: AuthSession }) {
       queryClient.invalidateQueries({ queryKey: ["classes"] });
     },
     onError: (err) => {
+      const isUnpaid = err instanceof ApiError && err.status === 402;
       setFeedback({
         type: "error",
         text:
           err instanceof ApiError
             ? `[HTTP ${err.status}] ${err.message}`
             : "Gagal mengajukan KRS.",
+        isUnpaidUKT: isUnpaid,
       });
     },
   });
@@ -419,11 +425,29 @@ function KRSContent({ session }: { session: AuthSession }) {
       )}
 
       {feedback && (
-        <FeedbackAlert
-          type={feedback.type}
-          text={feedback.text}
-          onClose={() => setFeedback(null)}
-        />
+        <div className="space-y-2.5">
+          <FeedbackAlert
+            type={feedback.type}
+            text={feedback.text}
+            onClose={() => setFeedback(null)}
+          />
+          {feedback.isUnpaidUKT && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-5 py-3.5 text-xs text-indigo-950">
+              <span className="flex items-center gap-2 font-semibold">
+                <CreditCard className="h-4 w-4 text-indigo-600" />
+                Selesaikan tagihan UKT lewat Panel Simulator Payment Gateway
+                untuk langsung membuka akses KRS.
+              </span>
+              <Link
+                href="/billing"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700"
+              >
+                Buka Tagihan UKT
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Segmented View Tabs */}

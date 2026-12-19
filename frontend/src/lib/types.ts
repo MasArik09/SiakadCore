@@ -161,3 +161,83 @@ export interface CompletedCourse {
   credits: number;
   grade_point: number;
 }
+
+export type InvoiceStatus =
+  | "UNPAID"
+  | "PAID"
+  | "EXPIRED"
+  | "LATE_PAYMENT_REVIEW"
+  | "CANCELLED";
+
+export type LedgerEntryType = "DEBIT" | "CREDIT" | "REVERSAL";
+
+export interface Invoice {
+  id: string;
+  tenant_id: string;
+  student_id: string;
+  student_name?: string;
+  student_email?: string;
+  student_nim?: string | null;
+  term_id: string;
+  term_code?: string;
+  term_name?: string;
+  total_amount: number;
+  status: InvoiceStatus;
+  provider_va_number: string;
+  provider_payment_id?: string | null;
+  checkout_url?: string | null;
+  expires_at: string;
+  version: number;
+  created_at: string;
+  total_debit: number;
+  total_credit: number;
+  total_reversal: number;
+  balance_due: number;
+}
+
+export interface LedgerEntry {
+  id: string;
+  tenant_id: string;
+  invoice_id: string;
+  student_id: string;
+  entry_type: LedgerEntryType;
+  amount: number;
+  provider_tx_id?: string | null;
+  description: string;
+  created_at: string;
+}
+
+export interface MyInvoicesResponse {
+  data: Invoice[];
+  ledger: LedgerEntry[];
+  meta: {
+    count: number;
+    ledger_count: number;
+    provider?: string;
+  };
+}
+
+export type SimulatorAction =
+  | "PAY_SUCCESS"
+  | "DUPLICATE_WEBHOOK_5X"
+  | "PAY_AFTER_EXPIRED"
+  | "INVALID_SIGNATURE"
+  | "RESET_UNPAID";
+
+export interface SimulatorAttempt {
+  attempt: number;
+  http_status: number;
+  idempotent: boolean;
+  invoice_status?: string;
+  detail: string;
+}
+
+export interface SimulatorActionResult {
+  action: SimulatorAction;
+  summary: string;
+  provider_tx_id?: string;
+  credit_entries_count: number;
+  invoice?: Invoice;
+  attempts?: SimulatorAttempt[];
+  signature_preview?: string;
+}

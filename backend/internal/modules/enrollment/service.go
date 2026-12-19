@@ -22,9 +22,15 @@ var (
 	ErrQuotaExceeded     = errors.New("class quota is full")
 	ErrAlreadyEnrolled   = errors.New("student is already enrolled in one of the selected classes or courses")
 	ErrEnrollmentNotFound = errors.New("enrollment not found")
-	ErrNotAdvisor        = errors.New("forbidden: you are not the assigned academic advisor for this student")
-	ErrInvalidStatus     = errors.New("status must be APPROVED or DROPPED")
+	ErrNotAdvisor         = errors.New("forbidden: you are not the assigned academic advisor for this student")
+	ErrInvalidStatus      = errors.New("status must be APPROVED or DROPPED")
+	ErrTuitionUnpaid      = errors.New("UKT semester aktif belum lunas; selesaikan pembayaran di menu Tagihan UKT sebelum mengajukan KRS")
 )
+
+// BillingChecker is the narrow cross-module contract from billing into enrollment (Modular Monolith).
+type BillingChecker interface {
+	HasPaidInvoice(ctx context.Context, tenantID, studentID, termID uuid.UUID) (bool, error)
+}
 
 type ValidationError struct {
 	Message string
@@ -36,12 +42,13 @@ func (e *ValidationError) Error() string {
 }
 
 type Service struct {
-	pool  *pgxpool.Pool
-	quota *QuotaGatekeeper
+	pool    *pgxpool.Pool
+	quota   *QuotaGatekeeper
+	billing BillingChecker
 }
 
-func NewService(pool *pgxpool.Pool, quota *QuotaGatekeeper) *Service {
-	return &Service{pool: pool, quota: quota}
+func NewService(pool *pgxpool.Pool, quota *QuotaGatekeeper, billing BillingChecker) *Service {
+	return &Service{pool: pool, quota: quota, billing: billing}
 }
 
 type sectionMeta struct {
@@ -165,11 +172,21 @@ func (s *Service) SubmitKRS(ctx context.Context, tenantID, studentID uuid.UUID, 
 			}
 		}
 
-		// Note: Fase 3 will hook UKT invoice paid-status validation here.
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	// Step 1B: Cross-module billing check — student must have a PAID tuition invoice for targetTermID (PRD F-2.2 & Fase 3.2).
+	if s.billing != nil {
+		paid, payErr := s.billing.HasPaidInvoice(ctx, tenantID, studentID, targetTermID)
+		if payErr != nil {
+			return nil, fmt.Errorf("check tuition payment status: %w", payErr)
+		}
+		if !paid {
+			return nil, ErrTuitionUnpaid
+		}
 	}
 
 	// Step 2 & 3: Redis atomic Lua gatekeeper in deterministic ascending UUID order.

@@ -41,6 +41,7 @@ services:
       REDIS_ADDR: redis:6379
       JWT_SECRET: ${JWT_SECRET:-siakadcore-dev-jwt-secret-change-in-production-32bytes}
       TENANT_KEY_ENCRYPTION_SECRET: ${TENANT_KEY_ENCRYPTION_SECRET:-0123456789abcdef0123456789abcdef}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-siakadcore-dev-webhook-hmac-secret-change-me}
     command: ["sh", "-c", "migrate up && seed"]
     depends_on:
       postgres:
@@ -66,7 +67,16 @@ services:
       JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
       JWT_REFRESH_TTL_HOURS: ${JWT_REFRESH_TTL_HOURS:-168}
       TENANT_KEY_ENCRYPTION_SECRET: ${TENANT_KEY_ENCRYPTION_SECRET:-0123456789abcdef0123456789abcdef}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-siakadcore-dev-webhook-hmac-secret-change-me}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      PAYMOCK_BASE_URL: ${PAYMOCK_BASE_URL:-http://host.docker.internal:4050}
+      PAYMOCK_SECRET_KEY: ${PAYMOCK_SECRET_KEY:-sk_test_demo_paymock_001}
+      PAYMOCK_WEBHOOK_SECRET: ${PAYMOCK_WEBHOOK_SECRET:-whsec_demo_paymock_001}
+      PAYMOCK_DEFAULT_CHANNEL: ${PAYMOCK_DEFAULT_CHANNEL:-BCA_VA}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
       TRANSCRIPT_STORAGE_DIR: ${TRANSCRIPT_STORAGE_DIR:-/var/lib/siakadcore/transcripts}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - transcripts_data:/var/lib/siakadcore/transcripts
     ports:
@@ -91,7 +101,16 @@ services:
       DATABASE_URL: postgres://${DB_APP_USER:-siakad_app_user}:${DB_APP_PASSWORD:-siakad_app_secret}@postgres:5432/${POSTGRES_DB:-siakadcore}?sslmode=disable
       REDIS_ADDR: redis:6379
       TENANT_KEY_ENCRYPTION_SECRET: ${TENANT_KEY_ENCRYPTION_SECRET:-0123456789abcdef0123456789abcdef}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-siakadcore-dev-webhook-hmac-secret-change-me}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      PAYMOCK_BASE_URL: ${PAYMOCK_BASE_URL:-http://host.docker.internal:4050}
+      PAYMOCK_SECRET_KEY: ${PAYMOCK_SECRET_KEY:-sk_test_demo_paymock_001}
+      PAYMOCK_WEBHOOK_SECRET: ${PAYMOCK_WEBHOOK_SECRET:-whsec_demo_paymock_001}
+      PAYMOCK_DEFAULT_CHANNEL: ${PAYMOCK_DEFAULT_CHANNEL:-BCA_VA}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
       TRANSCRIPT_STORAGE_DIR: ${TRANSCRIPT_STORAGE_DIR:-/var/lib/siakadcore/transcripts}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - transcripts_data:/var/lib/siakadcore/transcripts
     depends_on:

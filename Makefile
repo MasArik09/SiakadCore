@@ -1,4 +1,4 @@
-.PHONY: up down build logs ps migrate-up migrate-down seed seed-loadtest loadtest test clean
+.PHONY: up down build logs ps migrate-up migrate-down seed seed-loadtest loadtest loadtest-webhook test clean
 
 -include .env
 export
@@ -45,6 +45,9 @@ seed-loadtest:
 
 loadtest: seed-loadtest
 	docker run --rm --network siakadcore_default -v "$(CURDIR)/loadtest:/scripts:ro" grafana/k6 run /scripts/krs_race.js
+
+loadtest-webhook: seed-loadtest
+	docker run --rm --network siakadcore_default -v "$(CURDIR)/loadtest:/scripts:ro" grafana/k6 run /scripts/webhook_idempotency.js
 
 test:
 	cd backend && DATABASE_URL="$(DB_APP_URL)" DATABASE_ADMIN_URL="$(DB_ADMIN_URL)" go test -v ./...

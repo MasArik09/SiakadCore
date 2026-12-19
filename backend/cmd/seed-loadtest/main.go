@@ -3,15 +3,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/siakadcore/backend/internal/modules/billing"
 	"github.com/siakadcore/backend/internal/modules/enrollment"
 	"github.com/siakadcore/backend/internal/platform/auth"
 	"github.com/siakadcore/backend/internal/platform/config"
@@ -20,8 +25,9 @@ import (
 )
 
 const (
-	studentCount = 500
-	raceQuota    = 40
+	studentCount   = 500
+	raceQuota      = 40
+	tuitionAmount  = int64(4500000)
 )
 
 var (
@@ -39,6 +45,15 @@ type loadtestConfig struct {
 	Tokens         []string `json:"tokens"`
 }
 
+type webhookLoadtestConfig struct {
+	TenantID         string `json:"tenant_id"`
+	InvoiceID        string `json:"invoice_id"`
+	ProviderTxID     string `json:"provider_tx_id"`
+	RawBody          string `json:"raw_body"`
+	ValidSignature   string `json:"valid_signature"`
+	InvalidSignature string `json:"invalid_signature"`
+}
+
 func main() {
 	cfg := config.Load()
 	ctx := context.Background()
@@ -46,6 +61,10 @@ func main() {
 	outPath := os.Getenv("LOADTEST_OUT_PATH")
 	if outPath == "" {
 		outPath = "../loadtest/tokens.json"
+	}
+	webhookOutPath := os.Getenv("WEBHOOK_LOADTEST_OUT_PATH")
+	if webhookOutPath == "" {
+		webhookOutPath = filepath.Join(filepath.Dir(outPath), "webhook_payload.json")
 	}
 
 	pool, err := db.NewPool(ctx, cfg.DatabaseAdminURL)
@@ -60,6 +79,7 @@ func main() {
 	}
 	defer func() { _ = rc.Close() }()
 	gatekeeper := enrollment.NewQuotaGatekeeper(rc)
+	paymentProvider := billing.NewMockPaymentProvider(cfg.PaymentWebhookSecret)
 
 	var tenantID uuid.UUID
 	var tenantName string
@@ -140,6 +160,11 @@ func main() {
 			log.Fatalf("upsert loadtest user %s: %v", email, err)
 		}
 
+		// Ensure each loadtest student has a PAID tuition invoice for raceTermID so KRS Fase 3 checks pass.
+		if err := ensurePaidLoadtestInvoice(ctx, pool, paymentProvider, tenantID, uid, raceTermID, i); err != nil {
+			log.Fatalf("seed paid loadtest invoice %s: %v", email, err)
+		}
+
 		pair, err := jwtMgr.GeneratePair(auth.Subject{
 			UserID:         uid,
 			TenantID:       tenantID,
@@ -176,6 +201,147 @@ func main() {
 		log.Fatalf("write %s: %v", outPath, err)
 	}
 
-	log.Printf("loadtest seed ready: %d students, class %s (quota=%d), wrote %s",
-		studentCount, raceClassID, raceQuota, outPath)
+	// Prepare dedicated fresh UNPAID invoice + HMAC-signed payload for k6 webhook_idempotency.js (Fase 3.3).
+	whCfg, err := prepareWebhookLoadtest(ctx, pool, paymentProvider, tenantID, lecturerID, curriculumID, passwordHash)
+	if err != nil {
+		log.Fatalf("prepare webhook loadtest: %v", err)
+	}
+	whRaw, err := json.MarshalIndent(whCfg, "", "  ")
+	if err != nil {
+		log.Fatalf("marshal webhook config: %v", err)
+	}
+	if err := os.WriteFile(webhookOutPath, whRaw, 0o644); err != nil {
+		log.Fatalf("write %s: %v", webhookOutPath, err)
+	}
+
+	log.Printf("loadtest seed ready: %d PAID students, class %s (quota=%d), wrote %s and %s (invoice=%s)",
+		studentCount, raceClassID, raceQuota, outPath, webhookOutPath, whCfg.InvoiceID)
+}
+
+func ensurePaidLoadtestInvoice(ctx context.Context, pool *pgxpool.Pool, provider billing.PaymentProvider, tenantID, studentID, termID uuid.UUID, idx int) error {
+	var existingStatus string
+	err := pool.QueryRow(ctx, `
+		SELECT status FROM invoices
+		WHERE tenant_id = $1 AND student_id = $2 AND term_id = $3 AND status <> 'CANCELLED'
+		LIMIT 1
+	`, tenantID, studentID, termID).Scan(&existingStatus)
+	if err == nil && existingStatus == billing.InvoiceStatusPaid {
+		return nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+
+	invoiceID := uuid.New()
+	provRes, err := provider.CreateInvoice(ctx, billing.ProviderInvoiceInput{
+		TenantID:  tenantID,
+		InvoiceID: invoiceID,
+		StudentID: studentID,
+		Amount:    tuitionAmount,
+		ExpiresAt: time.Now().UTC().Add(72 * time.Hour),
+	})
+	if err != nil {
+		return err
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO invoices (id, tenant_id, student_id, term_id, total_amount, status, provider_va_number, expires_at, version)
+		VALUES ($1, $2, $3, $4, $5, 'PAID', $6, $7, 2)
+	`, invoiceID, tenantID, studentID, termID, tuitionAmount, provRes.VANumber, provRes.ExpiresAt); err != nil {
+		return err
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO ledger_entries (tenant_id, invoice_id, student_id, entry_type, amount, description)
+		VALUES ($1, $2, $3, 'DEBIT', $4, 'Tagihan UKT Loadtest KRS')
+	`, tenantID, invoiceID, studentID, tuitionAmount); err != nil {
+		return err
+	}
+
+	txID := fmt.Sprintf("SEED-LT-UKT-%03d-%s", idx, strings.ToUpper(invoiceID.String()[:6]))
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ledger_entries (tenant_id, invoice_id, student_id, entry_type, amount, provider_tx_id, description)
+		VALUES ($1, $2, $3, 'CREDIT', $4, $5, 'Pelunasan UKT Loadtest KRS')
+	`, tenantID, invoiceID, studentID, tuitionAmount, txID)
+	return err
+}
+
+func prepareWebhookLoadtest(ctx context.Context, pool *pgxpool.Pool, provider billing.PaymentProvider, tenantID, lecturerID, curriculumID uuid.UUID, passwordHash string) (webhookLoadtestConfig, error) {
+	var uid uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (tenant_id, email, full_name, password_hash, role, program_study_id, advisor_id, nim, curriculum_version_id, last_ips)
+		VALUES ($1, 'loadtest-webhook@kampus-a.ac.id', 'Mahasiswa Loadtest Webhook', $2, 'mahasiswa', $3, $4, 'LT2026WH01', $5, 3.50)
+		ON CONFLICT (tenant_id, email) DO UPDATE SET full_name = EXCLUDED.full_name
+		RETURNING id
+	`, tenantID, passwordHash, prodiIF, lecturerID, curriculumID).Scan(&uid); err != nil {
+		return webhookLoadtestConfig{}, err
+	}
+
+	// Cancel previous active invoice in append-only fashion so webhook_idempotency.js is repeatable.
+	var oldID uuid.UUID
+	var oldAmount int64
+	if err := pool.QueryRow(ctx, `
+		SELECT id, total_amount FROM invoices
+		WHERE tenant_id = $1 AND student_id = $2 AND term_id = $3 AND status <> 'CANCELLED'
+		LIMIT 1
+	`, tenantID, uid, raceTermID).Scan(&oldID, &oldAmount); err == nil {
+		if _, err := pool.Exec(ctx, `UPDATE invoices SET status = 'CANCELLED', version = version + 1, updated_at = NOW() WHERE id = $1`, oldID); err != nil {
+			return webhookLoadtestConfig{}, err
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO ledger_entries (tenant_id, invoice_id, student_id, entry_type, amount, description)
+			VALUES ($1, $2, $3, 'REVERSAL', $4, 'Append-only reset untuk k6 webhook_idempotency')
+		`, tenantID, oldID, uid, oldAmount); err != nil {
+			return webhookLoadtestConfig{}, err
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return webhookLoadtestConfig{}, err
+	}
+
+	invoiceID := uuid.New()
+	provRes, err := provider.CreateInvoice(ctx, billing.ProviderInvoiceInput{
+		TenantID:  tenantID,
+		InvoiceID: invoiceID,
+		StudentID: uid,
+		Amount:    tuitionAmount,
+		ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+	})
+	if err != nil {
+		return webhookLoadtestConfig{}, err
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO invoices (id, tenant_id, student_id, term_id, total_amount, status, provider_va_number, expires_at, version)
+		VALUES ($1, $2, $3, $4, $5, 'UNPAID', $6, $7, 1)
+	`, invoiceID, tenantID, uid, raceTermID, tuitionAmount, provRes.VANumber, provRes.ExpiresAt); err != nil {
+		return webhookLoadtestConfig{}, err
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO ledger_entries (tenant_id, invoice_id, student_id, entry_type, amount, description)
+		VALUES ($1, $2, $3, 'DEBIT', $4, 'Tagihan UKT k6 Webhook Idempotency Test')
+	`, tenantID, invoiceID, uid, tuitionAmount); err != nil {
+		return webhookLoadtestConfig{}, err
+	}
+
+	txID := fmt.Sprintf("K6-WH-%s", strings.ToUpper(uuid.NewString()[:8]))
+	whPayload := billing.PaymentWebhookPayload{
+		TenantID:     tenantID,
+		InvoiceID:    invoiceID,
+		ProviderTxID: txID,
+		Amount:       tuitionAmount,
+		PaidAt:       time.Now().UTC(),
+	}
+	rawBody, err := json.Marshal(whPayload)
+	if err != nil {
+		return webhookLoadtestConfig{}, err
+	}
+	return webhookLoadtestConfig{
+		TenantID:         tenantID.String(),
+		InvoiceID:        invoiceID.String(),
+		ProviderTxID:     txID,
+		RawBody:          string(rawBody),
+		ValidSignature:   provider.SignWebhook(rawBody),
+		InvalidSignature: strings.Repeat("deadbeef", 8),
+	}, nil
 }

@@ -33,8 +33,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Fase 1** — Fondasi, Docker Compose & Multi-Tenant RLS | Selesai | `TestRLSTenantIsolation` 100% lulus pada `MaxConns=1` (0 *context leak*); *One-Click Role Switcher* Kampus A & Kampus B. |
 | **Fase 2** — Inti Akademik, DAG Validator, Mesin KRS & Hardening | Selesai | **k6 500 VU -> Kuota 40**: tepat `40` HTTP `201`, `460` HTTP `409`, `0` HTTP `5xx` (`p95 = 202.97ms`, **0 overbooking**, **0 deadlock**); DAG Kahn menolak siklus `422`; ABAC `admin_prodi` & `dosen wali` aktif. |
-| **Fase 3** — Buku Besar UKT & Simulator Payment Gateway | Berikutnya | *Immutable ledger*, webhook HMAC-SHA256, CAS loop, integrasi UKT lunas di KRS, & k6 `webhook_idempotency.js`. |
-| **Fase 4** — Alur Nilai, Transkrip QR Ed25519 & Portofolio | Terjadwal | *State machine* nilai, *audit log*, PDF asinkron, `/verify` publik (*dual tamper check*), `docs/BENCHMARK.md`. |
+| **Fase 3** — Buku Besar UKT & Simulator Payment Gateway | Selesai | **k6 100 VU duplikat + 20 VU palsu**: `100` HTTP `200` (`1` diproses + `99` idempoten, tepat `1` baris `CREDIT`), `20` HTTP `401`, `0` `5xx` (`p95 = 81.56ms`); *immutable ledger* ditegakkan trigger + `REVOKE`; integrasi UKT `402` -> `PAID` -> KRS `201` aktif; regresi `krs_race.js` tetap `40/460`. |
+| **Fase 4** — Alur Nilai, Transkrip QR Ed25519 & Portofolio | Berikutnya | *State machine* nilai, *audit log*, PDF asinkron, `/verify` publik (*dual tamper check*), `docs/BENCHMARK.md`. |
 
 ## Quickstart Lokal (Docker Compose)
 

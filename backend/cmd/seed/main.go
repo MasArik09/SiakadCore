@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/siakadcore/backend/internal/modules/billing"
 	"github.com/siakadcore/backend/internal/modules/enrollment"
 	"github.com/siakadcore/backend/internal/platform/auth"
 	"github.com/siakadcore/backend/internal/platform/config"
@@ -63,6 +65,7 @@ type seedCampus struct {
 	TermID         uuid.UUID
 	TermCode       string
 	TermName       string
+	TuitionAmount  int64
 	Users          []seedUser
 	Courses        []seedCourse
 	Prerequisites  []seedPrereq
@@ -93,6 +96,8 @@ func main() {
 		}
 	}
 
+	paymentProvider := billing.NewMockPaymentProvider(cfg.PaymentWebhookSecret)
+
 	passwordHash, err := auth.HashPassword(defaultDemoPassword)
 	if err != nil {
 		log.Fatalf("hash demo password: %v", err)
@@ -107,6 +112,7 @@ func main() {
 			TermID:         TermA,
 			TermCode:       "2026-GANJIL",
 			TermName:       "Semester Ganjil 2026/2027",
+			TuitionAmount:  4500000,
 			Users: []seedUser{
 				{Email: "admin@kampus-a.ac.id", FullName: "Raka Pratama", Role: "admin_kampus"},
 				{Email: "prodi.if@kampus-a.ac.id", FullName: "Dr. Nabila Kusuma", Role: "admin_prodi", ProgramStudyID: &ProdiIF},
@@ -145,6 +151,7 @@ func main() {
 			TermID:         TermB,
 			TermCode:       "2026-GANJIL",
 			TermName:       "Semester Ganjil 2026/2027",
+			TuitionAmount:  5250000,
 			Users: []seedUser{
 				{Email: "admin@kampus-b.ac.id", FullName: "Bima Mahendra", Role: "admin_kampus"},
 				{Email: "prodi.si@kampus-b.ac.id", FullName: "Dr. Sinta Maharani", Role: "admin_prodi", ProgramStudyID: &ProdiSI},
@@ -213,6 +220,9 @@ func main() {
 		if studentID != uuid.Nil {
 			if _, err := pool.Exec(ctx, `UPDATE users SET curriculum_version_id = $1 WHERE id = $2`, curriculumID, studentID); err != nil {
 				log.Fatalf("bind student curriculum %s: %v", campus.Code, err)
+			}
+			if err := ensureDemoUnpaidInvoice(ctx, pool, paymentProvider, tenantID, studentID, campus.TermID, campus.TuitionAmount); err != nil {
+				log.Fatalf("seed demo tuition invoice %s: %v", campus.Code, err)
 			}
 		}
 
@@ -292,6 +302,46 @@ func upsertUser(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, u s
 		RETURNING id
 	`, tenantID, u.Email, u.FullName, passwordHash, u.Role, u.ProgramStudyID, advisorID, u.NIM, u.LastIPS).Scan(&id)
 	return id, err
+}
+
+func ensureDemoUnpaidInvoice(ctx context.Context, pool *pgxpool.Pool, provider billing.PaymentProvider, tenantID, studentID, termID uuid.UUID, amount int64) error {
+	var exists bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM invoices
+			WHERE tenant_id = $1 AND student_id = $2 AND term_id = $3 AND status <> 'CANCELLED'
+		)
+	`, tenantID, studentID, termID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+
+	invoiceID := uuid.New()
+	provRes, err := provider.CreateInvoice(ctx, billing.ProviderInvoiceInput{
+		TenantID:  tenantID,
+		InvoiceID: invoiceID,
+		StudentID: studentID,
+		Amount:    amount,
+		ExpiresAt: time.Now().UTC().Add(72 * time.Hour),
+	})
+	if err != nil {
+		return err
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO invoices (id, tenant_id, student_id, term_id, total_amount, status, provider_va_number, expires_at, version)
+		VALUES ($1, $2, $3, $4, $5, 'UNPAID', $6, $7, 1)
+	`, invoiceID, tenantID, studentID, termID, amount, provRes.VANumber, provRes.ExpiresAt); err != nil {
+		return err
+	}
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ledger_entries (tenant_id, invoice_id, student_id, entry_type, amount, description)
+		VALUES ($1, $2, $3, 'DEBIT', $4, 'Tagihan UKT Semester Ganjil 2026/2027 (Default Demo UNPAID)')
+	`, tenantID, invoiceID, studentID, amount)
+	return err
 }
 
 func upsertAcademicTerm(ctx context.Context, pool *pgxpool.Pool, tenantID, termID uuid.UUID, code, name string) error {

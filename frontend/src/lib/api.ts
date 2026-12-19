@@ -7,8 +7,13 @@ import type {
   CurriculumVersion,
   DemoTenantGroup,
   Enrollment,
+  Invoice,
+  LedgerEntry,
   MyEnrollmentsResponse,
+  MyInvoicesResponse,
   Prerequisite,
+  SimulatorAction,
+  SimulatorActionResult,
   TenantDetail,
   UsersListResponse,
 } from "./types";
@@ -259,4 +264,58 @@ export async function deletePrerequisite(
     },
     session
   );
+}
+
+export async function fetchMyInvoices(
+  session: AuthSession
+): Promise<MyInvoicesResponse> {
+  return request<MyInvoicesResponse>("/api/v1/invoices/my", {}, session);
+}
+
+export async function fetchTenantInvoices(
+  session: AuthSession
+): Promise<Invoice[]> {
+  const res = await request<{ data: Invoice[] }>("/api/v1/invoices", {}, session);
+  return res.data;
+}
+
+export async function fetchInvoiceLedger(
+  session: AuthSession,
+  invoiceId: string
+): Promise<{ data: LedgerEntry[]; invoice: Invoice }> {
+  return request<{ data: LedgerEntry[]; invoice: Invoice }>(
+    `/api/v1/invoices/${invoiceId}/ledger`,
+    {},
+    session
+  );
+}
+
+export async function createInvoice(
+  session: AuthSession,
+  input: { student_id: string; total_amount: number; description?: string }
+): Promise<Invoice> {
+  const res = await request<{ data: Invoice }>(
+    "/api/v1/invoices",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    session
+  );
+  return res.data;
+}
+
+export async function runPaymentSimulator(
+  session: AuthSession,
+  input: { action: SimulatorAction; invoice_id?: string; amount?: number }
+): Promise<SimulatorActionResult> {
+  const res = await request<{ data: SimulatorActionResult }>(
+    "/api/v1/simulator/payment-actions",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    session
+  );
+  return res.data;
 }
