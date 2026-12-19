@@ -357,7 +357,7 @@ func (r *Repository) ListClasses(ctx context.Context, tenantID uuid.UUID, termID
 		if termID != nil && *termID != uuid.Nil {
 			rows, err = tx.Query(ctx, query+` WHERE cs.term_id = $1 ORDER BY c.code ASC, cs.section_code ASC`, *termID)
 		} else {
-			rows, err = tx.Query(ctx, query+` ORDER BY c.code ASC, cs.section_code ASC`)
+			rows, err = tx.Query(ctx, query+` JOIN academic_terms at ON at.id = cs.term_id WHERE at.is_active = TRUE ORDER BY c.code ASC, cs.section_code ASC`)
 		}
 		if err != nil {
 			return err

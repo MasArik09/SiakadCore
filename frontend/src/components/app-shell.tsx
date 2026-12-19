@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
+  Award,
   BookOpen,
   CalendarDays,
   Check,
@@ -16,6 +17,7 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  QrCode,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -67,10 +69,18 @@ const navItems: NavItem[] = [
     icon: CreditCard,
     primaryRoles: ["mahasiswa", "admin_kampus"],
   },
-];
-
-const upcomingModules = [
-  { name: "Nilai & Transkrip QR", phase: "Fase 4", icon: FileCheck2 },
+  {
+    href: "/grades",
+    label: "Penilaian & Audit",
+    icon: Award,
+    primaryRoles: ["dosen", "admin_prodi", "admin_kampus"],
+  },
+  {
+    href: "/transcripts",
+    label: "Transkrip QR Ed25519",
+    icon: FileCheck2,
+    primaryRoles: ["mahasiswa", "admin_kampus"],
+  },
 ];
 
 interface AppShellProps {
@@ -240,25 +250,20 @@ export function AppShell({
             <p
               className={`px-3 pb-1.5 text-[10px] font-bold uppercase tracking-widest ${theme.sidebarMuted}`}
             >
-              Modul Mendatang
+              Portal Publik
             </p>
-            {upcomingModules.map((mod) => {
-              const Icon = mod.icon;
-              return (
-                <div
-                  key={mod.name}
-                  className="flex items-center justify-between rounded-xl px-3 py-2 text-xs text-slate-400/80"
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon className="h-4 w-4 opacity-70" />
-                    {mod.name}
-                  </span>
-                  <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-300/75">
-                    {mod.phase}
-                  </span>
-                </div>
-              );
-            })}
+            <Link
+              href="/verify"
+              className={`group flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium text-slate-300 transition duration-150 ${theme.sidebarHover}`}
+            >
+              <span className="flex items-center gap-3">
+                <QrCode className="h-4 w-4 text-slate-400 group-hover:text-white" />
+                Verifikasi Transkrip
+              </span>
+              <span className="rounded-md bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Publik
+              </span>
+            </Link>
           </div>
         </nav>
 

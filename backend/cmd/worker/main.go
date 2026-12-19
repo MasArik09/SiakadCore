@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 
 	"github.com/hibiken/asynq"
 
 	"github.com/siakadcore/backend/internal/modules/billing"
+	"github.com/siakadcore/backend/internal/modules/grading"
 	"github.com/siakadcore/backend/internal/modules/tenant"
 	"github.com/siakadcore/backend/internal/platform/config"
 	"github.com/siakadcore/backend/internal/platform/db"
@@ -37,6 +40,7 @@ func main() {
 	tenantRepo := tenant.NewRepository(pool)
 	mockProvider := billing.NewMockPaymentProvider(cfg.PaymentWebhookSecret)
 	billingService := billing.NewService(pool, mockProvider, mockProvider, nil, false)
+	gradingService := grading.NewService(pool, nil, cfg.TenantKeyEncryptionSecret, cfg.TranscriptStorageDir, cfg.AppPublicURL)
 
 	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr}
 
@@ -78,7 +82,20 @@ func main() {
 		}
 		return nil
 	})
-	// Fase 4: Ed25519 transcript PDF generation handler
+	// Fase 4: Ed25519 transcript PDF generation handler (writes to shared volume transcripts_data).
+	mux.HandleFunc(grading.TaskTypeGenerateTranscript, func(ctx context.Context, t *asynq.Task) error {
+		var payload grading.GenerateTranscriptTaskPayload
+		if err := json.Unmarshal(t.Payload(), &payload); err != nil {
+			return fmt.Errorf("invalid transcript task payload: %w", err)
+		}
+		log.Printf("transcript worker: generating signed PDF job=%s tenant=%s student=%s", payload.JobID, payload.TenantID, payload.StudentID)
+		if err := gradingService.ProcessTranscriptJob(ctx, payload.TenantID, payload.JobID, payload.StudentID); err != nil {
+			log.Printf("transcript worker: job=%s failed: %v", payload.JobID, err)
+			return err
+		}
+		log.Printf("transcript worker: job=%s completed & signed (Ed25519)", payload.JobID)
+		return nil
+	})
 
 	scheduler := asynq.NewScheduler(redisOpt, &asynq.SchedulerOpts{
 		Location: time.UTC,

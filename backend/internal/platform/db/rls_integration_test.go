@@ -65,8 +65,22 @@ func TestRLSTenantIsolation(t *testing.T) {
 		t.Fatalf("seed test tenants: %v", err)
 	}
 	t.Cleanup(func() {
-		if _, err := adminPool.Exec(context.Background(), `DELETE FROM tenants WHERE id = ANY($1)`, []uuid.UUID{tenantA, tenantB}); err != nil {
+		cleanTx, err := adminPool.Begin(context.Background())
+		if err != nil {
+			t.Errorf("cleanup begin tx: %v", err)
+			return
+		}
+		defer func() { _ = cleanTx.Rollback(context.Background()) }()
+		if _, err := cleanTx.Exec(context.Background(), `SET LOCAL session_replication_role = replica`); err != nil {
+			t.Errorf("cleanup set replication role: %v", err)
+			return
+		}
+		if _, err := cleanTx.Exec(context.Background(), `DELETE FROM tenants WHERE id = ANY($1)`, []uuid.UUID{tenantA, tenantB}); err != nil {
 			t.Errorf("cleanup test tenants: %v", err)
+			return
+		}
+		if err := cleanTx.Commit(context.Background()); err != nil {
+			t.Errorf("cleanup commit: %v", err)
 		}
 	})
 
@@ -381,6 +395,125 @@ func TestRLSTenantIsolation(t *testing.T) {
 		pgErr = nil
 		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
 			t.Fatalf("expected trigger SQLSTATE 55000 on admin DELETE ledger_entries, got: %v", err)
+		}
+	})
+
+	t.Run("grading audit_logs immutability, transcript_jobs RLS, and public verification function", func(t *testing.T) {
+		jobA := uuid.New()
+		jobB := uuid.New()
+		auditA := uuid.New()
+
+		_, err := adminPool.Exec(ctx, `
+			INSERT INTO transcript_jobs (id, tenant_id, student_id, status, canonical_payload, payload_hash, signature_ed25519)
+			VALUES
+				($1, $2, $3, 'COMPLETED', '{"nim":"2026101001","gpa":3.75}'::jsonb, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'sig-a'),
+				($4, $5, $6, 'COMPLETED', '{"nim":"2026201001","gpa":3.90}'::jsonb, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'sig-b')
+		`, jobA, tenantA, userA2, jobB, tenantB, userB1)
+		if err != nil {
+			t.Fatalf("seed transcript_jobs: %v", err)
+		}
+
+		// 1. transcript_jobs is strictly isolated by RLS without WHERE tenant_id.
+		var gotJobs []uuid.UUID
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT id FROM transcript_jobs`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id uuid.UUID
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+				gotJobs = append(gotJobs, id)
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			t.Fatalf("WithTenantTx(A) transcript_jobs: %v", err)
+		}
+		if len(gotJobs) != 1 || gotJobs[0] != jobA {
+			t.Fatalf("expected only transcript job %s for tenant A, got %v", jobA, gotJobs)
+		}
+
+		// 2. siakad_app_user can INSERT into audit_logs inside WithTenantTx, and Tenant B cannot see it.
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			_, execErr := tx.Exec(ctx, `
+				INSERT INTO audit_logs (id, tenant_id, actor_id, entity_type, entity_id, action, before_state, after_state)
+				VALUES ($1, $2, $3, 'grade', $4, 'GRADE_LOCKED_ACADEMIC', '{"status":"APPROVED_PRODI"}'::jsonb, '{"status":"LOCKED_ACADEMIC"}'::jsonb)
+			`, auditA, tenantA, userA1, jobA)
+			return execErr
+		})
+		if err != nil {
+			t.Fatalf("app insert audit_logs: %v", err)
+		}
+
+		var tenantBAuditCount int
+		err = db.WithTenantTx(ctx, appPool, tenantB, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs`).Scan(&tenantBAuditCount)
+		})
+		if err != nil {
+			t.Fatalf("tenant B query audit_logs: %v", err)
+		}
+		if tenantBAuditCount != 0 {
+			t.Fatalf("expected 0 audit_logs for tenant B, got %d", tenantBAuditCount)
+		}
+
+		// 3. siakad_app_user must be denied UPDATE and DELETE on audit_logs (GRANT SELECT, INSERT only).
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			_, execErr := tx.Exec(ctx, `UPDATE audit_logs SET action = 'TAMPERED' WHERE id = $1`, auditA)
+			return execErr
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatalf("expected SQLSTATE 42501 on app UPDATE audit_logs, got: %v", err)
+		}
+
+		err = db.WithTenantTx(ctx, appPool, tenantA, func(tx pgx.Tx) error {
+			_, execErr := tx.Exec(ctx, `DELETE FROM audit_logs WHERE id = $1`, auditA)
+			return execErr
+		})
+		pgErr = nil
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatalf("expected SQLSTATE 42501 on app DELETE audit_logs, got: %v", err)
+		}
+
+		// 4. Even superuser UPDATE/DELETE on audit_logs is blocked by prevent_append_only_mutation() trigger.
+		tx, err := adminPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("admin begin tx for audit_logs: %v", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		if _, err := tx.Exec(ctx, `SAVEPOINT before_audit_update`); err != nil {
+			t.Fatalf("savepoint: %v", err)
+		}
+		_, err = tx.Exec(ctx, `UPDATE audit_logs SET action = 'ADMIN_TAMPER' WHERE id = $1`, auditA)
+		pgErr = nil
+		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
+			t.Fatalf("expected trigger SQLSTATE 55000 on admin UPDATE audit_logs, got: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT before_audit_update`); err != nil {
+			t.Fatalf("rollback savepoint: %v", err)
+		}
+
+		_, err = tx.Exec(ctx, `DELETE FROM audit_logs WHERE id = $1`, auditA)
+		pgErr = nil
+		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
+			t.Fatalf("expected trigger SQLSTATE 55000 on admin DELETE audit_logs, got: %v", err)
+		}
+
+		// 5. Public verification SECURITY DEFINER function resolves public metadata without JWT/tenant context.
+		var pubTenantCode, pubKey, pubStatus string
+		if err := appPool.QueryRow(ctx, `
+			SELECT tenant_code, public_key_ed25519, status
+			FROM get_public_transcript_verification($1)
+		`, jobA).Scan(&pubTenantCode, &pubKey, &pubStatus); err != nil {
+			t.Fatalf("get_public_transcript_verification failed: %v", err)
+		}
+		if pubTenantCode != codeA || pubKey != "pub-a" || pubStatus != "COMPLETED" {
+			t.Fatalf("unexpected public verification tuple: (%q, %q, %q)", pubTenantCode, pubKey, pubStatus)
 		}
 	})
 

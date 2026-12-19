@@ -1,4 +1,10 @@
-import type { EnrollmentStatus, InvoiceStatus, UserRole } from "./types";
+import type {
+  EnrollmentStatus,
+  GradeStatus,
+  InvoiceStatus,
+  TranscriptJobStatus,
+  UserRole,
+} from "./types";
 
 export interface CampusTheme {
   badge: string;
@@ -239,4 +245,85 @@ export function formatInvoiceStatus(status: InvoiceStatus): {
         dotClass: "bg-amber-500",
       };
   }
+}
+
+export function formatGradeStatus(status: GradeStatus): {
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+} {
+  switch (status) {
+    case "LOCKED_ACADEMIC":
+      return {
+        label: "Terkunci (Akademik)",
+        badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+        dotClass: "bg-emerald-500",
+      };
+    case "APPROVED_PRODI":
+      return {
+        label: "Disetujui Prodi",
+        badgeClass: "bg-sky-50 text-sky-700 border-sky-200/80",
+        dotClass: "bg-sky-500",
+      };
+    case "SUBMITTED":
+      return {
+        label: "Diajukan Dosen",
+        badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200/80",
+        dotClass: "bg-indigo-500",
+      };
+    case "GRADE_REVISION_REQUEST":
+      return {
+        label: "Permintaan Revisi",
+        badgeClass: "bg-rose-50 text-rose-700 border-rose-200/80",
+        dotClass: "bg-rose-500",
+      };
+    default:
+      return {
+        label: "Draft",
+        badgeClass: "bg-amber-50 text-amber-800 border-amber-200/80",
+        dotClass: "bg-amber-500",
+      };
+  }
+}
+
+export function formatTranscriptStatus(status: TranscriptJobStatus): {
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+} {
+  switch (status) {
+    case "COMPLETED":
+      return {
+        label: "Siap Unduh & Terverifikasi",
+        badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+        dotClass: "bg-emerald-500",
+      };
+    case "FAILED":
+      return {
+        label: "Gagal",
+        badgeClass: "bg-rose-50 text-rose-700 border-rose-200/80",
+        dotClass: "bg-rose-500",
+      };
+    default:
+      return {
+        label: "Diproses Worker...",
+        badgeClass: "bg-amber-50 text-amber-800 border-amber-200/80",
+        dotClass: "bg-amber-500",
+      };
+  }
+}
+
+export function previewLetterGrade(score: number): {
+  letter: string;
+  gp: number;
+} {
+  if (score >= 85) return { letter: "A", gp: 4.0 };
+  if (score >= 80) return { letter: "A-", gp: 3.75 };
+  if (score >= 75) return { letter: "B+", gp: 3.5 };
+  if (score >= 70) return { letter: "B", gp: 3.0 };
+  if (score >= 65) return { letter: "B-", gp: 2.75 };
+  if (score >= 60) return { letter: "C+", gp: 2.5 };
+  if (score >= 55) return { letter: "C", gp: 2.0 };
+  if (score >= 45) return { letter: "D", gp: 1.0 };
+  return { letter: "E", gp: 0.0 };
 }

@@ -241,3 +241,117 @@ export interface SimulatorActionResult {
   attempts?: SimulatorAttempt[];
   signature_preview?: string;
 }
+
+export type GradeStatus =
+  | "DRAFT"
+  | "SUBMITTED"
+  | "APPROVED_PRODI"
+  | "LOCKED_ACADEMIC"
+  | "GRADE_REVISION_REQUEST";
+
+export interface Grade {
+  id: string;
+  tenant_id: string;
+  enrollment_id: string;
+  student_id: string;
+  student_name: string;
+  student_nim?: string | null;
+  student_email: string;
+  class_section_id: string;
+  section_code: string;
+  term_id: string;
+  term_code: string;
+  term_name: string;
+  course_id: string;
+  course_code: string;
+  course_name: string;
+  credits: number;
+  program_study_id: string;
+  lecturer_id: string;
+  lecturer_name: string;
+  numeric_score: number | null;
+  letter_grade: string | null;
+  grade_point: number | null;
+  status: GradeStatus;
+  revision_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuditLog {
+  id: string;
+  tenant_id: string;
+  actor_id: string;
+  actor_name: string;
+  actor_email: string;
+  actor_role: UserRole;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  before_state?: Record<string, unknown> | null;
+  after_state?: Record<string, unknown> | null;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+export interface CanonicalCourseGrade {
+  course_code: string;
+  course_name: string;
+  credits: number;
+  letter_grade: string;
+  grade_point: number;
+}
+
+export interface CanonicalTranscript {
+  tenant_code: string;
+  tenant_name: string;
+  nim: string;
+  student_name: string;
+  total_credits: number;
+  gpa: number;
+  courses: CanonicalCourseGrade[];
+}
+
+export type TranscriptJobStatus = "PROCESSING" | "COMPLETED" | "FAILED";
+
+export interface TranscriptJob {
+  id: string;
+  tenant_id: string;
+  student_id: string;
+  student_name?: string;
+  student_nim?: string | null;
+  status: TranscriptJobStatus;
+  canonical_payload?: CanonicalTranscript | null;
+  payload_hash?: string | null;
+  signature_ed25519?: string | null;
+  has_pdf: boolean;
+  verify_url?: string;
+  error_message?: string;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export type VerificationStatus =
+  | "VALID"
+  | "TAMPERED_OR_OUTDATED"
+  | "INVALID_SIGNATURE"
+  | "PENDING";
+
+export interface PublicVerificationResult {
+  job_id: string;
+  tenant_code: string;
+  tenant_name: string;
+  public_key_ed25519: string;
+  job_status: string;
+  verification_status: VerificationStatus;
+  signature_valid: boolean;
+  live_integrity_match: boolean;
+  message: string;
+  snapshot_payload_hash: string;
+  live_payload_hash?: string;
+  signature_used: string;
+  canonical_payload?: CanonicalTranscript | null;
+  live_payload?: CanonicalTranscript | null;
+  issued_at?: string | null;
+  verified_at: string;
+}

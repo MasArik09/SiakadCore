@@ -1,5 +1,6 @@
 import type {
   AcademicTerm,
+  AuditLog,
   AuthSession,
   ClassSection,
   CompletedCourse,
@@ -7,14 +8,18 @@ import type {
   CurriculumVersion,
   DemoTenantGroup,
   Enrollment,
+  Grade,
+  GradeStatus,
   Invoice,
   LedgerEntry,
   MyEnrollmentsResponse,
   MyInvoicesResponse,
   Prerequisite,
+  PublicVerificationResult,
   SimulatorAction,
   SimulatorActionResult,
   TenantDetail,
+  TranscriptJob,
   UsersListResponse,
 } from "./types";
 
@@ -316,6 +321,112 @@ export async function runPaymentSimulator(
       body: JSON.stringify(input),
     },
     session
+  );
+  return res.data;
+}
+
+export async function fetchGrades(session: AuthSession): Promise<Grade[]> {
+  const res = await request<{ data: Grade[] }>("/api/v1/grades", {}, session);
+  return res.data;
+}
+
+export async function transitionGrade(
+  session: AuthSession,
+  gradeId: string,
+  input: {
+    target_status: GradeStatus;
+    numeric_score?: number;
+    revision_reason?: string;
+  }
+): Promise<Grade> {
+  const res = await request<{ data: Grade }>(
+    `/api/v1/grades/${gradeId}/transition`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+    session
+  );
+  return res.data;
+}
+
+export async function fetchAuditLogs(
+  session: AuthSession,
+  entityType?: string
+): Promise<AuditLog[]> {
+  const qs = entityType
+    ? `?entity_type=${encodeURIComponent(entityType)}`
+    : "";
+  const res = await request<{ data: AuditLog[] }>(
+    `/api/v1/audit-logs${qs}`,
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function generateTranscript(
+  session: AuthSession
+): Promise<TranscriptJob> {
+  const res = await request<{ data: TranscriptJob }>(
+    "/api/v1/transcripts/generate",
+    {
+      method: "POST",
+    },
+    session
+  );
+  return res.data;
+}
+
+export async function fetchTranscripts(
+  session: AuthSession
+): Promise<TranscriptJob[]> {
+  const res = await request<{ data: TranscriptJob[] }>(
+    "/api/v1/transcripts",
+    {},
+    session
+  );
+  return res.data;
+}
+
+export async function downloadTranscriptPDF(
+  session: AuthSession,
+  jobId: string,
+  suggestedName?: string
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/transcripts/${jobId}/download`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${session.tokens.access_token}`,
+      "X-Tenant-Code": session.tenant.code,
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    throw new ApiError(
+      payload?.error || `Gagal mengunduh PDF (status ${res.status})`,
+      res.status
+    );
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = suggestedName || `Transkrip-${jobId.slice(0, 8)}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export async function verifyPublicTranscript(
+  jobId: string,
+  sig?: string
+): Promise<PublicVerificationResult> {
+  const qs = sig ? `?sig=${encodeURIComponent(sig)}` : "";
+  const res = await request<{ data: PublicVerificationResult }>(
+    `/api/v1/verify/${encodeURIComponent(jobId)}${qs}`
   );
   return res.data;
 }

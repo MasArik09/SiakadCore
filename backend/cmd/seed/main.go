@@ -20,10 +20,12 @@ import (
 const defaultDemoPassword = "Password123!"
 
 var (
-	ProdiIF = uuid.MustParse("11111111-1111-4111-8111-111111111101")
-	ProdiSI = uuid.MustParse("22222222-2222-4222-8222-222222222201")
-	TermA   = uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa2026")
-	TermB   = uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb2026")
+	ProdiIF   = uuid.MustParse("11111111-1111-4111-8111-111111111101")
+	ProdiSI   = uuid.MustParse("22222222-2222-4222-8222-222222222201")
+	TermA     = uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa2026")
+	TermAPrev = uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa2025")
+	TermB     = uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb2026")
+	TermBPrev = uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb2025")
 )
 
 type seedUser struct {
@@ -57,20 +59,32 @@ type seedClass struct {
 	Quota       int
 }
 
+type seedLockedGrade struct {
+	CourseCode   string
+	SectionCode  string
+	NumericScore float64
+	LetterGrade  string
+	GradePoint   float64
+}
+
 type seedCampus struct {
-	Code           string
-	Name           string
-	ProgramStudyID uuid.UUID
-	CurriculumName string
-	TermID         uuid.UUID
-	TermCode       string
-	TermName       string
-	TuitionAmount  int64
-	Users          []seedUser
-	Courses        []seedCourse
-	Prerequisites  []seedPrereq
-	Classes        []seedClass
-	Completed      map[string]float64 // course_code -> grade_point for demo mahasiswa
+	Code            string
+	Name            string
+	ProgramStudyID  uuid.UUID
+	CurriculumName  string
+	TermID          uuid.UUID
+	TermCode        string
+	TermName        string
+	PrevTermID      uuid.UUID
+	PrevTermCode    string
+	PrevTermName    string
+	TuitionAmount   int64
+	Users           []seedUser
+	Courses         []seedCourse
+	Prerequisites   []seedPrereq
+	Classes         []seedClass
+	Completed       map[string]float64 // course_code -> grade_point for demo mahasiswa
+	HistoricalGrade seedLockedGrade
 }
 
 func strPtr(v string) *string    { return &v }
@@ -112,6 +126,9 @@ func main() {
 			TermID:         TermA,
 			TermCode:       "2026-GANJIL",
 			TermName:       "Semester Ganjil 2026/2027",
+			PrevTermID:     TermAPrev,
+			PrevTermCode:   "2025-GENAP",
+			PrevTermName:   "Semester Genap 2025/2026",
 			TuitionAmount:  4500000,
 			Users: []seedUser{
 				{Email: "admin@kampus-a.ac.id", FullName: "Raka Pratama", Role: "admin_kampus"},
@@ -142,6 +159,13 @@ func main() {
 			Completed: map[string]float64{
 				"IF101": 3.50,
 			},
+			HistoricalGrade: seedLockedGrade{
+				CourseCode:   "IF101",
+				SectionCode:  "IF-A",
+				NumericScore: 78.00,
+				LetterGrade:  "B+",
+				GradePoint:   3.50,
+			},
 		},
 		{
 			Code:           "kampus-b",
@@ -151,6 +175,9 @@ func main() {
 			TermID:         TermB,
 			TermCode:       "2026-GANJIL",
 			TermName:       "Semester Ganjil 2026/2027",
+			PrevTermID:     TermBPrev,
+			PrevTermCode:   "2025-GENAP",
+			PrevTermName:   "Semester Genap 2025/2026",
 			TuitionAmount:  5250000,
 			Users: []seedUser{
 				{Email: "admin@kampus-b.ac.id", FullName: "Bima Mahendra", Role: "admin_kampus"},
@@ -177,6 +204,13 @@ func main() {
 			Completed: map[string]float64{
 				"SI101": 3.75,
 			},
+			HistoricalGrade: seedLockedGrade{
+				CourseCode:   "SI101",
+				SectionCode:  "SI-A",
+				NumericScore: 82.00,
+				LetterGrade:  "A-",
+				GradePoint:   3.75,
+			},
 		},
 	}
 
@@ -187,7 +221,7 @@ func main() {
 		}
 
 		userIDsByEmail := make(map[string]uuid.UUID, len(campus.Users))
-		var lecturerID, studentID uuid.UUID
+		var adminID, lecturerID, studentID uuid.UUID
 		for _, u := range campus.Users {
 			var advisorID *uuid.UUID
 			if u.AdvisorEmail != "" {
@@ -200,6 +234,9 @@ func main() {
 				log.Fatalf("seed user %s: %v", u.Email, err)
 			}
 			userIDsByEmail[u.Email] = uid
+			if u.Role == "admin_kampus" {
+				adminID = uid
+			}
 			if u.Role == "dosen" {
 				lecturerID = uid
 			}
@@ -208,7 +245,10 @@ func main() {
 			}
 		}
 
-		if err := upsertAcademicTerm(ctx, pool, tenantID, campus.TermID, campus.TermCode, campus.TermName); err != nil {
+		if err := upsertAcademicTerm(ctx, pool, tenantID, campus.PrevTermID, campus.PrevTermCode, campus.PrevTermName, false); err != nil {
+			log.Fatalf("seed prev academic term %s: %v", campus.Code, err)
+		}
+		if err := upsertAcademicTerm(ctx, pool, tenantID, campus.TermID, campus.TermCode, campus.TermName, true); err != nil {
 			log.Fatalf("seed academic term %s: %v", campus.Code, err)
 		}
 
@@ -262,6 +302,15 @@ func main() {
 			}
 			if gatekeeper != nil {
 				_ = gatekeeper.SetClassQuota(ctx, tenantID, classID, remaining)
+			}
+		}
+
+		if studentID != uuid.Nil && lecturerID != uuid.Nil && adminID != uuid.Nil && campus.HistoricalGrade.CourseCode != "" {
+			if err := ensureHistoricalLockedGrade(
+				ctx, pool, tenantID, campus.PrevTermID,
+				courseIDs[campus.HistoricalGrade.CourseCode], lecturerID, studentID, adminID, campus.HistoricalGrade,
+			); err != nil {
+				log.Fatalf("seed historical locked grade %s: %v", campus.Code, err)
 			}
 		}
 
@@ -344,13 +393,74 @@ func ensureDemoUnpaidInvoice(ctx context.Context, pool *pgxpool.Pool, provider b
 	return err
 }
 
-func upsertAcademicTerm(ctx context.Context, pool *pgxpool.Pool, tenantID, termID uuid.UUID, code, name string) error {
+func upsertAcademicTerm(ctx context.Context, pool *pgxpool.Pool, tenantID, termID uuid.UUID, code, name string, isActive bool) error {
 	_, err := pool.Exec(ctx, `
 		INSERT INTO academic_terms (id, tenant_id, code, name, is_active)
-		VALUES ($1, $2, $3, $4, TRUE)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (tenant_id, code) DO UPDATE
-		SET name = EXCLUDED.name, is_active = TRUE
-	`, termID, tenantID, code, name)
+		SET name = EXCLUDED.name, is_active = EXCLUDED.is_active
+	`, termID, tenantID, code, name, isActive)
+	return err
+}
+
+func ensureHistoricalLockedGrade(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	tenantID, prevTermID, courseID, lecturerID, studentID, adminID uuid.UUID,
+	hg seedLockedGrade,
+) error {
+	var classID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO class_sections (tenant_id, term_id, course_id, lecturer_id, section_code, day_of_week, start_time, end_time, quota, enrolled_count)
+		VALUES ($1, $2, $3, $4, $5, 1, '08:00'::time, '10:00'::time, 40, 1)
+		ON CONFLICT (tenant_id, term_id, course_id, section_code) DO UPDATE
+		SET lecturer_id = EXCLUDED.lecturer_id
+		RETURNING id
+	`, tenantID, prevTermID, courseID, lecturerID, hg.SectionCode).Scan(&classID); err != nil {
+		return err
+	}
+
+	var enrollmentID uuid.UUID
+	err := pool.QueryRow(ctx, `
+		SELECT id FROM enrollments
+		WHERE tenant_id = $1 AND student_id = $2 AND class_section_id = $3 AND status <> 'DROPPED'
+		LIMIT 1
+	`, tenantID, studentID, classID).Scan(&enrollmentID)
+	if err != nil {
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO enrollments (tenant_id, student_id, class_section_id, term_id, status)
+			VALUES ($1, $2, $3, $4, 'APPROVED')
+			RETURNING id
+		`, tenantID, studentID, classID, prevTermID).Scan(&enrollmentID); err != nil {
+			return err
+		}
+	}
+
+	var gradeID uuid.UUID
+	var gradeExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM grades WHERE enrollment_id = $1)`, enrollmentID).Scan(&gradeExists); err != nil {
+		return err
+	}
+	if gradeExists {
+		return nil
+	}
+
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO grades (tenant_id, enrollment_id, numeric_score, letter_grade, grade_point, status)
+		VALUES ($1, $2, $3, $4, $5, 'LOCKED_ACADEMIC')
+		RETURNING id
+	`, tenantID, enrollmentID, hg.NumericScore, hg.LetterGrade, hg.GradePoint).Scan(&gradeID); err != nil {
+		return err
+	}
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO audit_logs (tenant_id, actor_id, entity_type, entity_id, action, before_state, after_state)
+		VALUES (
+			$1, $2, 'grade', $3, 'GRADE_LOCKED_ACADEMIC',
+			jsonb_build_object('status', 'APPROVED_PRODI', 'course_code', $4::text),
+			jsonb_build_object('status', 'LOCKED_ACADEMIC', 'course_code', $4::text, 'numeric_score', $5::numeric, 'letter_grade', $6::text, 'grade_point', $7::numeric)
+		)
+	`, tenantID, adminID, gradeID, hg.CourseCode, hg.NumericScore, hg.LetterGrade, hg.GradePoint)
 	return err
 }
 

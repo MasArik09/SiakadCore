@@ -13,10 +13,12 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/hibiken/asynq"
 
 	"github.com/siakadcore/backend/internal/modules/academic"
 	"github.com/siakadcore/backend/internal/modules/billing"
 	"github.com/siakadcore/backend/internal/modules/enrollment"
+	"github.com/siakadcore/backend/internal/modules/grading"
 	"github.com/siakadcore/backend/internal/modules/identity"
 	"github.com/siakadcore/backend/internal/modules/tenant"
 	"github.com/siakadcore/backend/internal/platform/auth"
@@ -85,6 +87,12 @@ func main() {
 
 	academicRepo := academic.NewRepository(pool)
 	academicHandler := academic.NewHandler(academicRepo, quotaGatekeeper)
+
+	asynqClient := asynq.NewClient(asynq.RedisClientOpt{Addr: cfg.RedisAddr})
+	defer func() { _ = asynqClient.Close() }()
+
+	gradingService := grading.NewService(pool, asynqClient, cfg.TenantKeyEncryptionSecret, cfg.TranscriptStorageDir, cfg.AppPublicURL)
+	gradingHandler := grading.NewHandler(gradingService)
 
 	// Warm Redis quota counters from PostgreSQL for all active tenants on startup.
 	if tenants, err := tenantRepo.ListActive(ctx); err == nil {
@@ -158,6 +166,9 @@ func main() {
 	v1.Post("/webhooks/payment", billingHandler.HandlePaymentWebhook)
 	v1.Post("/webhooks/paymock", billingHandler.HandlePayMockWebhook)
 
+	// Public Cryptographic Transcript Verification (no JWT; narrow SECURITY DEFINER + Dual Tamper Check)
+	v1.Get("/verify/:job_id", gradingHandler.VerifyPublic)
+
 	protected := v1.Group("", middleware.RequireAuth(jwtMgr))
 	protected.Get("/tenants/current", tenantHandler.GetCurrent)
 	protected.Get("/users", identityHandler.ListUsers)
@@ -192,6 +203,15 @@ func main() {
 	protected.Post("/invoices", adminOnly, billingHandler.CreateInvoice)
 	protected.Get("/invoices/:id/ledger", billingHandler.ListInvoiceLedger)
 	protected.Post("/simulator/payment-actions", billingHandler.RunSimulator)
+
+	// Grading State Machine, Immutable Audit Log & Ed25519 Transcripts (Fase 4)
+	gradeActors := middleware.RequireRoles("dosen", "admin_prodi", "admin_kampus", "super_admin")
+	protected.Get("/grades", gradingHandler.ListGrades)
+	protected.Patch("/grades/:id/transition", gradeActors, gradingHandler.TransitionGrade)
+	protected.Get("/audit-logs", adminOnly, gradingHandler.ListAuditLogs)
+	protected.Post("/transcripts/generate", studentOnly, gradingHandler.GenerateTranscript)
+	protected.Get("/transcripts", gradingHandler.ListTranscripts)
+	protected.Get("/transcripts/:job_id/download", gradingHandler.DownloadTranscript)
 
 	addr := ":" + cfg.APIPort
 	go func() {

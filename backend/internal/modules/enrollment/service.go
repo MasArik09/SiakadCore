@@ -296,7 +296,7 @@ func (s *Service) ListMyEnrollments(ctx context.Context, tenantID, studentID uui
 		if termID != nil && *termID != uuid.Nil {
 			rows, err = tx.Query(ctx, query+` AND e.term_id = $2 ORDER BY c.code ASC`, studentID, *termID)
 		} else {
-			rows, err = tx.Query(ctx, query+` ORDER BY e.created_at DESC, c.code ASC`, studentID)
+			rows, err = tx.Query(ctx, query+` AND EXISTS (SELECT 1 FROM academic_terms at WHERE at.id = e.term_id AND at.is_active = TRUE) ORDER BY e.created_at DESC, c.code ASC`, studentID)
 		}
 		if err != nil {
 			return err
@@ -353,6 +353,7 @@ func (s *Service) ListAdviseeEnrollments(ctx context.Context, tenantID, advisorI
 			WHERE stu.advisor_id = $1
 			  AND e.status <> 'DROPPED'
 			  AND stu.email NOT LIKE 'loadtest-%'
+			  AND EXISTS (SELECT 1 FROM academic_terms at WHERE at.id = e.term_id AND at.is_active = TRUE)
 			ORDER BY
 				CASE e.status WHEN 'PENDING_APPROVAL' THEN 0 ELSE 1 END,
 				stu.full_name ASC,

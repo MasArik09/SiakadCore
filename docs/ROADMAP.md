@@ -110,23 +110,23 @@
 
 ### 4.1 State Machine Nilai & Immutable Audit Log
 
-* [ ] Buat migrasi SQL (`000005`) untuk tabel `grades`, `audit_logs` (`GRANT SELECT, INSERT` + trigger immutability), dan `transcript_jobs` (memuat `canonical_payload JSONB`, `payload_hash`, `signature_ed25519`, `file_path`).
-* [ ] Implementasikan `PATCH /api/v1/grades/:id/transition` dengan aturan transisi ketat (`DRAFT` -> `SUBMITTED` -> `APPROVED_PRODI` -> `LOCKED_ACADEMIC`) plus alur pasca-kunci `GRADE_REVISION_REQUEST` (`LOCKED_ACADEMIC` -> `GRADE_REVISION_REQUEST` -> `LOCKED_ACADEMIC`).
-* [ ] Sinkronkan nilai lulus yang mencapai `LOCKED_ACADEMIC` secara otomatis ke tabel `student_completed_courses` (agar langsung membuka mata kuliah lanjutan di validator DAG KRS).
-* [ ] Pastikan setiap transisi otomatis menulis rekaman `before_state` dan `after_state` (JSONB) ke `audit_logs`.
-* [ ] Bangun antarmuka input nilai (Dosen — ABAC pengampu kelas), persetujuan/penguncian/revisi nilai (Admin Prodi/Kampus), dan tampilan riwayat *audit log*.
+* [x] Buat migrasi SQL (`000006`, lanjutan pasca `000005_add_invoice_provider_fields`) untuk tabel `grades`, `audit_logs` (`GRANT SELECT, INSERT` + trigger immutability), dan `transcript_jobs` (memuat `canonical_payload JSONB`, `payload_hash`, `signature_ed25519`, `file_path`).
+* [x] Implementasikan `PATCH /api/v1/grades/:id/transition` dengan aturan transisi ketat (`DRAFT` -> `SUBMITTED` -> `APPROVED_PRODI` -> `LOCKED_ACADEMIC`) plus alur pasca-kunci `GRADE_REVISION_REQUEST` (`LOCKED_ACADEMIC` -> `GRADE_REVISION_REQUEST` -> `LOCKED_ACADEMIC`).
+* [x] Sinkronkan nilai lulus yang mencapai `LOCKED_ACADEMIC` secara otomatis ke tabel `student_completed_courses` (agar langsung membuka mata kuliah lanjutan di validator DAG KRS).
+* [x] Pastikan setiap transisi otomatis menulis rekaman `before_state` dan `after_state` (JSONB) ke `audit_logs`.
+* [x] Bangun antarmuka input nilai (Dosen — ABAC pengampu kelas), persetujuan/penguncian/revisi nilai (Admin Prodi/Kampus), dan tampilan riwayat *audit log*.
 
 ### 4.2 Background Worker Transkrip PDF & Dual Public Verification
 
-* [ ] Verifikasi kunci **Ed25519** milik setiap *tenant* didekripsi via `crypto.DecryptTenantPrivateKey`.
-* [ ] Implementasikan `POST /api/v1/transcripts/generate` (`202 Accepted`), `GET /api/v1/transcripts` (polling status), dan `GET /api/v1/transcripts/:job_id/download` (streaming PDF dari shared volume `transcripts_data` dengan ABAC kepemilikan).
-* [ ] Implementasikan *handler* di `cmd/worker`: ambil nilai `LOCKED_ACADEMIC`, bangun `canonical_payload` terurut (NIM, kampus, daftar MK+nilai, IPK), hitung SHA-256, tanda tangani dengan Ed25519, cetak PDF berisi QR Code ke `transcripts_data`, dan simpan snapshot ke `transcript_jobs`.
-* [ ] Implementasikan fungsi `SECURITY DEFINER` `get_public_transcript_verification(UUID)`, endpoint publik `GET /api/v1/verify/:job_id` (*dual verification*: validasi Ed25519 atas snapshot + *live tamper check* terhadap `grades`), dan halaman Next.js `/verify`.
+* [x] Verifikasi kunci **Ed25519** milik setiap *tenant* didekripsi via `crypto.DecryptTenantPrivateKey`.
+* [x] Implementasikan `POST /api/v1/transcripts/generate` (`202 Accepted`), `GET /api/v1/transcripts` (polling status), dan `GET /api/v1/transcripts/:job_id/download` (streaming PDF dari shared volume `transcripts_data` dengan ABAC kepemilikan).
+* [x] Implementasikan *handler* di `cmd/worker`: ambil nilai `LOCKED_ACADEMIC`, bangun `canonical_payload` terurut (NIM, kampus, daftar MK+nilai, IPK), hitung SHA-256, tanda tangani dengan Ed25519, cetak PDF berisi QR Code ke `transcripts_data`, dan simpan snapshot ke `transcript_jobs`.
+* [x] Implementasikan fungsi `SECURITY DEFINER` `get_public_transcript_verification(UUID)`, endpoint publik `GET /api/v1/verify/:job_id` (*dual verification*: validasi Ed25519 atas snapshot + *live tamper check* terhadap `grades`), dan halaman Next.js `/verify`.
 
 ### 4.3 Dokumentasi Portofolio (Local-First)
 
-* [ ] Susun `docs/BENCHMARK.md` berisi skenario k6 (`krs_race.js` & `webhook_idempotency.js`), hasil latensi (*p95/p99*), dan bukti kueri basis data bahwa kuota KRS & buku besar UKT akurat.
-* [ ] Finalisasi `README.md` root: diagram arsitektur final, *Architecture Decision Record* (ADR), panduan lengkap `docker compose up`, dan sorotan bukti uji.
-* [ ] Rekam video demo singkat (2–4 menit) yang memperlihatkan: *One-Click Role Switcher* (isolasi kampus), Panel Simulator Pembayaran (UKT `UNPAID` -> KRS ditolak -> bayar -> KRS lolos + duplikasi *webhook*), uji beban KRS k6, dan verifikasi QR Code transkrip PDF + simulasi deteksi *tampering*.
+* [x] Susun `docs/BENCHMARK.md` berisi skenario k6 (`krs_race.js` & `webhook_idempotency.js`), hasil latensi (*p95/p99*), dan bukti kueri basis data bahwa kuota KRS & buku besar UKT akurat.
+* [x] Finalisasi `README.md` root: diagram arsitektur final, *Architecture Decision Record* (ADR), panduan lengkap `docker compose up`, dan sorotan bukti uji.
+* [ ] Rekam video demo singkat (2–4 menit) secara manual menggunakan panduan alur demo di `README.md` yang memperlihatkan: *One-Click Role Switcher* (isolasi kampus), Panel Simulator Pembayaran (UKT `UNPAID` -> KRS ditolak -> bayar -> KRS lolos + duplikasi *webhook*), uji beban KRS k6, dan verifikasi QR Code transkrip PDF + simulasi deteksi *tampering*.
 
 **Definition of Done (DoD) Fase 4:** Transkrip PDF berhasil dicetak asinkron dan diunduh dari browser, QR Code-nya tervalidasi asli di `/verify` (dan langsung mendeteksi `TAMPERED` jika 1 nilai di tabel `grades` atau tanda tangan dimanipulasi), serta repositori GitHub siap dicantumkan di CV.
